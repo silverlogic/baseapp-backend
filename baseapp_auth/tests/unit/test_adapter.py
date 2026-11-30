@@ -197,22 +197,23 @@ class TestAccountAdapterGetPasswordChangeRedirectUrl:
     """Tests for the get_password_change_redirect_url method."""
 
     def test_redirects_to_default_when_no_setting(self, adapter, request_factory, settings) -> None:
-        """Test that default redirect URL is used when no setting is configured."""
+        """Test that the default, account_change_password_done, falls back to admin:index.
+
+        No URL is registered under that name (allauth has no "done" view), so it never resolves.
+        """
         del settings.ACCOUNT_PASSWORD_CHANGE_REDIRECT_URL
         request = request_factory.get("/")
         url = adapter.get_password_change_redirect_url(request)
-        assert url == reverse("account_change_password_done")
+        assert url == reverse("admin:index")
 
-    @override_settings(
-        ACCOUNT_PASSWORD_CHANGE_REDIRECT_URL="account_change_password_done"
-    )  # NOSONAR
+    @override_settings(ACCOUNT_PASSWORD_CHANGE_REDIRECT_URL="account_change_password")  # NOSONAR
     def test_uses_account_password_change_redirect_url_setting(
         self, adapter, request_factory
     ) -> None:
         """Test that ACCOUNT_PASSWORD_CHANGE_REDIRECT_URL setting is used."""
         request = request_factory.get("/")
         url = adapter.get_password_change_redirect_url(request)
-        assert url == reverse("account_change_password_done")
+        assert url == reverse("account_change_password")
 
     @override_settings(ACCOUNT_PASSWORD_CHANGE_REDIRECT_URL="nonexistent_url_name")  # NOSONAR
     def test_falls_back_to_admin_index_when_url_name_does_not_resolve(
