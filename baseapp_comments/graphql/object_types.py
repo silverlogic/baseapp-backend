@@ -42,8 +42,22 @@ CommentsCount = create_object_type_from_dict("CommentsCount", default_comments_c
 
 
 def _can_view_target_comments(target: models.Model, info: GQLInfo) -> bool:
-    """Whether the current user may read the comments of `target` (see the README)."""
-    return info.context.user.has_perm(f"{app_label}.view_target_comments", target)
+    """Whether the current user may read the comments of `target` (see the README).
+
+    The comments of a comment belong to its root target, which every comment with the same
+    `target_document_id` shares. The answer is kept for the request, so the replies of each row of
+    a comments list don't walk the same chain again.
+    """
+    perm = f"{app_label}.view_target_comments"
+    if not (isinstance(target, Comment) and target.target_document_id):
+        return info.context.user.has_perm(perm, target)
+    cache = getattr(info.context, "_baseapp_view_target_comments", None)
+    if cache is None:
+        cache = {}
+        setattr(info.context, "_baseapp_view_target_comments", cache)
+    if target.target_document_id not in cache:
+        cache[target.target_document_id] = info.context.user.has_perm(perm, target)
+    return cache[target.target_document_id]
 
 
 def viewable_comment(obj: models.Model | None, info: GQLInfo) -> models.Model | None:

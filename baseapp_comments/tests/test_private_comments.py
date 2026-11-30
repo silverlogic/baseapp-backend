@@ -1,0 +1,180 @@
+"""`is_comments_private` and the root target of a comment chain (see the README)."""
+
+from collections.abc import Generator
+
+import pytest
+import swapper
+from django.contrib.auth.models import Permission
+
+from baseapp.content_feed.tests.factories import ContentPostFactory
+from baseapp_comments.permissions import get_root_target
+from baseapp_comments.services import CommentableMetadataService
+from baseapp_core.models import DocumentId
+from baseapp_core.plugins import shared_services
+from baseapp_core.tests.factories import UserFactory
+from baseapp_pages.tests.factories import PageFactory
+
+from .factories import CommentFactory
+from .test_target_visibility import staff_only_page_comments
+
+Comment = swapper.load_model("baseapp_comments", "Comment")
+Page = swapper.load_model("baseapp_pages", "Page")
+app_label = Comment._meta.app_label
+
+pytestmark = pytest.mark.django_db
+
+
+class PrivatePagesMetadataService(CommentableMetadataService):
+    """The comments of every page are private; other targets keep the defaults."""
+
+    def is_comments_private(self, obj) -> bool:
+        return isinstance(obj, Page)
+
+
+@pytest.fixture
+def private_pages() -> Generator[None, None, None]:
+    """Register the service the way a project does, and put the default one back afterwards."""
+    original = shared_services.get("commentable_metadata")
+    shared_services.register(PrivatePagesMetadataService())
+    yield
+    shared_services.register(original)
+
+
+COMMENT_RELATIONS_QUERY = """
+    query CommentRelations($id: ID!) {
+        comment(id: $id) {
+            id
+            body
+            inReplyTo { id body }
+            target { ... on Comment { id body } }
+        }
+    }
+"""
+
+COMMENT_DELETE_GRAPHQL = """
+    mutation CommentDelete($input: CommentDeleteInput!) {
+        commentDelete(input: $input) {
+            deletedId
+            target { ... on Comment { id body } }
+        }
+    }
+"""
+
+
+def _comment(client, comment) -> dict | None:
+    content = client(COMMENT_RELATIONS_QUERY, variables={"id": comment.relay_id}).json()
+    assert "errors" not in content, content
+    return content["data"]["comment"]
+
+
+def _thread_on_a_restricted_page(user) -> dict:
+    """page <- root <- nested <- deep, a public reply to `deep` and the user's comment on it."""
+    root = CommentFactory(target=PageFactory(), body="root")
+    nested = CommentFactory(target=root, body="nested")
+    deep = CommentFactory(target=nested, body="deep")
+    return {
+        "root": root,
+        "nested": nested,
+        "deep": deep,
+        "public_reply": CommentFactory(target=ContentPostFactory(), in_reply_to=deep),
+        "own_comment_on_deep": CommentFactory(target=deep, user=user),
+    }
+
+
+def _assert_nested_reply_is_hidden(django_user_client, graphql_user_client) -> None:
+    thread = _thread_on_a_restricted_page(django_user_client.user)
+
+    # node(id): every level of the chain is hidden, not only the comment on the page itself.
+    assert _comment(graphql_user_client, thread["root"]) is None
+    assert _comment(graphql_user_client, thread["nested"]) is None
+    assert _comment(graphql_user_client, thread["deep"]) is None
+
+    # inReplyTo: a reply on a public target to the nested reply doesn't expose it.
+    reply = _comment(graphql_user_client, thread["public_reply"])
+    assert reply["id"] == thread["public_reply"].relay_id
+    assert reply["inReplyTo"] is None
+
+    # target: the delete payload of the user's own comment on the nested reply doesn't expose it.
+    content = graphql_user_client(
+        COMMENT_DELETE_GRAPHQL, variables={"input": {"id": thread["own_comment_on_deep"].relay_id}}
+    ).json()
+    assert "errors" not in content, content
+    assert content["data"]["commentDelete"]["deletedId"] == thread["own_comment_on_deep"].relay_id
+    assert content["data"]["commentDelete"]["target"] is None
+
+
+def test_default_backend_hides_a_nested_reply_on_a_private_target(
+    private_pages, django_user_client, graphql_user_client
+) -> None:
+    _assert_nested_reply_is_hidden(django_user_client, graphql_user_client)
+
+
+@staff_only_page_comments
+def test_a_backend_subclass_checking_only_the_root_hides_a_nested_reply(
+    django_user_client, graphql_user_client
+) -> None:
+    """The subclass only checks `isinstance(obj, Page)`: it never walks the chain itself."""
+    _assert_nested_reply_is_hidden(django_user_client, graphql_user_client)
+
+
+def test_moderators_read_a_nested_reply_on_a_private_target(
+    private_pages, django_user_client, graphql_user_client
+) -> None:
+    django_user_client.user.user_permissions.add(
+        Permission.objects.get(content_type__app_label=app_label, codename="view_all_comments")
+    )
+    thread = _thread_on_a_restricted_page(django_user_client.user)
+
+    assert _comment(graphql_user_client, thread["deep"])["target"]["body"] == "nested"
+    reply = _comment(graphql_user_client, thread["public_reply"])
+    assert reply["inReplyTo"]["body"] == "deep"
+
+
+def test_nested_replies_on_a_public_target_stay_visible(private_pages, graphql_user_client) -> None:
+    root = CommentFactory(target=ContentPostFactory(), body="root")
+    deep = CommentFactory(target=CommentFactory(target=root), body="deep")
+
+    assert _comment(graphql_user_client, deep)["body"] == "deep"
+
+
+def test_default_permissions_derive_from_is_comments_private(private_pages) -> None:
+    user = UserFactory()
+    page = PageFactory()
+    post = ContentPostFactory()
+    nested_on_page = CommentFactory(target=CommentFactory(target=page))
+    nested_on_post = CommentFactory(target=CommentFactory(target=post))
+
+    for target in [page, nested_on_page]:
+        assert not user.has_perm(f"{app_label}.view_target_comments", target)
+        assert not user.has_perm(f"{app_label}.publish_comment_activity", target)
+    for target in [post, nested_on_post]:
+        assert user.has_perm(f"{app_label}.view_target_comments", target)
+        assert user.has_perm(f"{app_label}.publish_comment_activity", target)
+
+
+def test_is_comments_private_is_false_by_default() -> None:
+    service = shared_services.get("commentable_metadata")
+
+    assert service.is_comments_private(PageFactory()) is False
+
+
+def test_get_root_target_walks_the_chain() -> None:
+    page = PageFactory()
+    nested = CommentFactory(target=CommentFactory(target=CommentFactory(target=page)))
+
+    assert get_root_target(nested) == page
+    assert get_root_target(page) == page
+    assert get_root_target(None) is None
+
+
+def test_get_root_target_stops_on_a_loop() -> None:
+    first = CommentFactory(target=PageFactory())
+    second = CommentFactory(target=first)
+    # A loop can't be created through the API, but the walk must not spin on one. update()
+    # skips the save signals, which keep the targets' comment counts.
+    Comment.objects.filter(pk=first.pk).update(
+        target_document=DocumentId.get_or_create_for_object(second)
+    )
+    first = Comment.objects.get(pk=first.pk)
+
+    assert get_root_target(first) is None

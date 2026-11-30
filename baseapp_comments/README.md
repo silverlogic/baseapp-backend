@@ -200,9 +200,49 @@ AUTHENTICATION_BACKENDS = [
 
 By default anyone who can see a target can read its comments.
 `BASEAPP_COMMENTS_CAN_ANONYMOUS_VIEW_COMMENTS = False` hides the comments list and the subscription
-from anonymous users, as before. To keep the comments of some targets private, for example
-internal notes on a record, deny `baseapp_comments.view_target_comments` for that target (`obj` is
-the target). The app label follows your swapped `Comment` model. The check applies to:
+from anonymous users, as before.
+
+#### Private comments: `is_comments_private`
+
+To keep the comments of some targets private, for example internal notes on a record, override
+`is_comments_private(obj)` on the `commentable_metadata` service, next to `is_comments_enabled`. It
+returns `False` by default. Register your subclass in your app's `AppConfig.ready()`; registering
+under the same service name replaces the default, so list your app after `baseapp_comments` in
+`INSTALLED_APPS`:
+
+```python
+from baseapp_comments.services import CommentableMetadataService
+
+
+class MyCommentableMetadataService(CommentableMetadataService):
+    def is_comments_private(self, obj) -> bool:
+        return isinstance(obj, Account)
+
+
+class MyAppConfig(AppConfig):
+    def ready(self):
+        from baseapp_core.plugins import shared_services
+
+        shared_services.register(MyCommentableMetadataService())
+```
+
+The default `CommentsPermissionsBackend` derives both comment permissions from this one hook, so they
+can't drift apart:
+
+| Permission (`obj` = the target) | `is_comments_private(obj)` is `False` | `is_comments_private(obj)` is `True` |
+| --- | --- | --- |
+| `baseapp_comments.view_target_comments` | granted | granted only with `baseapp_comments.view_all_comments` (the moderation permission; superusers have it) |
+| `baseapp_comments.publish_comment_activity` | granted | denied: the comment's activity stays out of the public activity log |
+
+The app label follows your swapped `Comment` model. Both permission names stay override points: a
+backend subclass can answer either one differently (see below).
+
+When `obj` is a comment (the target of a comment on a comment, at any depth), the backend walks up
+the `target` chain to the first target that is not a comment and asks again with it. A nested reply
+is therefore exactly as private as its root target. Neither the hook nor a backend subclass has to
+walk the chain: they only ever see non-comment targets.
+
+`view_target_comments` applies to:
 
 - `CommentsInterface.comments`, which returns no comments, and `commentsCount`, which returns zeros.
 - `node(id)` / `comment(id)` of a comment, which returns `null`, because `view_comment` also requires
@@ -221,15 +261,15 @@ the target). The app label follows your swapped `Comment` model. The check appli
   `view_target_comments` on the comment's target.
 
 It does not apply to `allComments`, which lists every comment to users with
-`<app_label>.view_all_comments` (a moderation permission), nor to `NodeLogEvent.obj` in
-`baseapp.activity_log` (see "Keeping comment activity private").
+`<app_label>.view_all_comments` (a moderation permission).
+
+#### Overriding the permissions in a backend subclass
+
+For a rule that depends on the user and not only on the target, answer the permission in a subclass
+of the backend. `obj` is never a comment there, so there is no chain to walk:
 
 ```python
-import swapper
-
 from baseapp_comments.permissions import CommentsPermissionsBackend
-
-Comment = swapper.load_model("baseapp_comments", "Comment")
 
 
 class MyCommentsPermissionsBackend(CommentsPermissionsBackend):
@@ -242,35 +282,26 @@ class MyCommentsPermissionsBackend(CommentsPermissionsBackend):
 Django grants a permission when any backend does, so replace the default backend with your subclass
 in `AUTHENTICATION_BACKENDS` (see above) instead of adding a second one.
 
+A subclass that restricts `view_target_comments` must keep the activity of those targets private
+too. The simplest way is to also mark them private with `is_comments_private`, which denies
+`publish_comment_activity` for them; otherwise deny `publish_comment_activity` in the subclass.
+
 To also hide comment counts and comment nodes from anonymous users, return
-`user_obj.is_authenticated` for this permission.
-
-When a comment is itself the target of comments (its replies), `obj` is that comment. If the
-restricted targets allow replies, deny those too, for example by walking up with
-`while isinstance(obj, Comment): obj = obj.target`, or refuse `reply_comment` on them.
-
-`view_comment` loads the comment's target to check `view_target_comments`, which costs up to two
-queries per comment looked up by id (`node(id)`, `inReplyTo`, each subscription notification). The
-comments lists check the permission once per target instead.
+`user_obj.is_authenticated` for `view_target_comments`.
 
 ### Keeping comment activity private
 
 With `baseapp.activity_log` installed, `commentCreate`, `commentUpdate` and `commentPin` log their
-activity as public, so anyone can list it in `activityLogs`, including the change diff of the
-comment. Deny `baseapp_comments.publish_comment_activity` for a target (`obj` is the target) to keep
-that activity private. It is checked only after the mutation's own permission checks pass, and is
-granted by default. A request that changes a private comment keeps its whole activity entry private
-(see `set_private_activity` in `baseapp.activity_log`), even if it also runs public mutations.
-A public activity also exposes the changed comment through `NodeLogEvent.obj`, which
-`view_target_comments` does not check, so restricted targets usually deny both permissions:
+activity as public, so anyone can list it in `activityLogs`: the entry, the change diff of the
+comment and the comment itself through `NodeLogEvent.obj`. They log it as public only when
+`baseapp_comments.publish_comment_activity` is granted on the comment's target, which the default
+backend denies wherever `is_comments_private` is `True`. It is checked only after the mutation's own
+permission checks pass. A request that changes a private comment keeps its whole activity entry
+private (see `set_private_activity` in `baseapp.activity_log`), even if it also runs public
+mutations.
 
-```python
-class MyCommentsPermissionsBackend(CommentsPermissionsBackend):
-    def has_perm(self, user_obj, perm, obj=None):
-        if perm == "baseapp_comments.publish_comment_activity" and isinstance(obj, Account):
-            return False
-        return super().has_perm(user_obj, perm, obj)
-```
+`NodeLogEvent.obj` does not check `view_target_comments` itself, so keeping the activity private is
+what keeps a private comment out of it.
 
 ## How to Develop
 

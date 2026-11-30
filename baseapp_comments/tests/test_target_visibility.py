@@ -456,7 +456,11 @@ def test_can_reply_to_and_comment_on_a_visible_comment(graphql_user_client) -> N
 
 @staff_only_page_comments
 def test_in_reply_to_and_target_hide_a_restricted_comment(graphql_user_client) -> None:
-    """Rows written before the gate, or by staff, can link a visible comment to a hidden one."""
+    """Rows written before the gate, or by staff, can link a visible comment to a hidden one.
+
+    A comment whose target is the hidden comment belongs to the same restricted root target, so
+    it is hidden as a whole (see test_private_comments.py).
+    """
     secret = CommentFactory(target=PageFactory(), body="secret")
     reply = CommentFactory(target=ContentPostFactory(), in_reply_to=secret)
     nested = CommentFactory(target=secret)
@@ -470,8 +474,7 @@ def test_in_reply_to_and_target_hide_a_restricted_comment(graphql_user_client) -
 
     assert reply_content["data"]["comment"]["id"] == reply.relay_id
     assert reply_content["data"]["comment"]["inReplyTo"] is None
-    assert nested_content["data"]["comment"]["id"] == nested.relay_id
-    assert nested_content["data"]["comment"]["target"] is None
+    assert nested_content["data"]["comment"] is None
 
 
 @staff_only_page_comments

@@ -49,6 +49,17 @@ class CommentableMetadataService(SharedServiceProvider):
         metadata = self.get_metadata(obj)
         return metadata.is_comments_enabled if metadata else True
 
+    def is_comments_private(self, obj) -> bool:
+        """Return whether the comments of obj are private, for example internal notes on a record.
+
+        `False` by default. A project marks targets private by subclassing this service and
+        registering the subclass in its own `AppConfig.ready()`, which replaces this one. The
+        default `CommentsPermissionsBackend` derives `view_target_comments` and
+        `publish_comment_activity` from it (see the README). `obj` is never a comment: the backend
+        resolves a comment to the root target of its `target` chain first.
+        """
+        return False
+
     def get_comments_count(self, obj) -> dict:
         """Return comments count dict for obj. Uses annotation if available."""
         if hasattr(obj, "_commentable_comments_count"):
