@@ -148,9 +148,7 @@ def test_anon_see_comments_and_replies(django_user_client, graphql_client) -> No
     comment = CommentFactory(target=target, user=user)
     CommentFactory.create_batch(target=target, in_reply_to=comment, size=2, user=replying_user)
     relay_id = target.relay_id  # resolve outside the capture
-    # +2 for node(comment): view_comment loads the comment's target (view_target_comments),
-    # +3 to walk that comment target up to its root target (once per request).
-    with assert_max_queries(19):
+    with assert_max_queries(14):
         response = graphql_client(VIEW_ALL_QUERY, variables={"id": relay_id})
     content = response.json()
 
@@ -191,9 +189,7 @@ def test_anon_see_comments_and_replies_with_pagination(django_user_client, graph
     comment = CommentFactory(target=target, user=user)
     CommentFactory.create_batch(target=target, in_reply_to=comment, size=110, user=replying_user)
     relay_id = target.relay_id  # resolve outside the capture
-    # +2 for node(comment): view_comment loads the comment's target (view_target_comments),
-    # +3 to walk that comment target up to its root target (once per request).
-    with assert_max_queries(19):
+    with assert_max_queries(14):
         response = graphql_client(VIEW_ALL_QUERY, variables={"id": relay_id})
     content = response.json()
 
@@ -539,9 +535,7 @@ def test_comments_query_is_partially_optimized(django_user_client, graphql_clien
     )
 
     relay_id = target.relay_id  # resolve outside the capture
-    # +2 for node(comment): view_comment loads the comment's target (view_target_comments),
-    # +3 to walk that comment target up to its root target (once per request).
-    with assert_max_queries(12):
+    with assert_max_queries(7):
         response = graphql_client(
             SIMPLIFIED_QUERY_FOR_TESTING_OPTIMIZATION, variables={"id": relay_id}
         )
@@ -595,9 +589,7 @@ def test_comments_query_is_optimized_with_nested_replies(
     )
 
     relay_id = target.relay_id  # resolve outside the capture
-    # +2 for node(comment): view_comment loads the comment's target (view_target_comments),
-    # +3 to walk that comment target up to its root target (once per request).
-    with assert_max_queries(17):
+    with assert_max_queries(12):
         response = graphql_client(
             SIMPLIFIED_QUERY_FOR_TESTING_OPTIMIZATION, variables={"id": relay_id}
         )
@@ -626,9 +618,7 @@ def test_comments_query_is_partially_optimized_with_public_id(
     )
 
     relay_id = target.relay_id  # resolve outside the capture
-    # +2 for node(comment): view_comment loads the comment's target (view_target_comments),
-    # +3 to walk that comment target up to its root target (once per request).
-    with assert_max_queries(17):
+    with assert_max_queries(12):
         response = graphql_client(
             SIMPLIFIED_QUERY_FOR_TESTING_OPTIMIZATION, variables={"id": relay_id}
         )
@@ -668,9 +658,7 @@ def test_comments_query_is_partially_optimized_with_public_id_and_pagination(
     )
 
     relay_id = target.relay_id  # resolve outside the capture
-    # +2 for node(comment): view_comment loads the comment's target (view_target_comments),
-    # +3 to walk that comment target up to its root target (once per request).
-    with assert_max_queries(17):
+    with assert_max_queries(12):
         response = graphql_client(
             SIMPLIFIED_QUERY_FOR_TESTING_OPTIMIZATION, variables={"id": relay_id}
         )
@@ -697,8 +685,7 @@ def test_comments_query_from_foreigh_target_is_partially_optimized_with_public_i
     CommentFactory.create_batch(target=target, size=5, user=user, profile=profile)
 
     relay_id = target.relay_id  # resolve outside the capture
-    # +1 to walk the comment target up to its root target (view_target_comments).
-    with assert_max_queries(11):
+    with assert_max_queries(10):
         response = graphql_client(
             SIMPLIFIED_QUERY_FOR_TESTING_OPTIMIZATION, variables={"id": relay_id}
         )

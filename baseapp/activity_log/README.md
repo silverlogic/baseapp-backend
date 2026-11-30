@@ -71,8 +71,17 @@ a comment. By default anyone who can see a public activity can read its diffs. S
 `BASEAPP_ACTIVITY_LOG_PUBLIC_NODE_DIFF = False` to return the diff to superusers only, like `data`:
 
 ```python
-BASEAPP_ACTIVITY_LOG_PUBLIC_NODE_DIFF = True  # default True
+BASEAPP_ACTIVITY_LOG_PUBLIC_NODE_DIFF = False  # default True
 ```
+
+The default stays `True` for now, which keeps the diff of every public activity readable by anyone
+(a comment's body, a `profileUpdate`, a reaction). Flipping it to `False` would be a breaking change
+and is a pending maintainer decision; until then, set it to `False` in projects that log public
+activity with sensitive fields.
+
+`set_private_activity` relies on `pghistory.runtime._tracker`, which is not public pghistory API.
+`django-pghistory` is pinned for that reason, and `tests/test_pghistory_internals.py` fails if a bump
+moves it.
 
 To grant it to more users, subclass `ActivityLogPermissionsBackend` and handle
 `activity_log.view_nodelogevent-diff` (`obj` is the event).

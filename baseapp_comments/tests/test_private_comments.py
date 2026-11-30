@@ -7,7 +7,7 @@ import swapper
 from django.contrib.auth.models import Permission
 
 from baseapp.content_feed.tests.factories import ContentPostFactory
-from baseapp_comments.permissions import get_root_target
+from baseapp_comments.permissions import CommentsPermissionsBackend, get_root_target
 from baseapp_comments.services import CommentableMetadataService
 from baseapp_core.models import DocumentId
 from baseapp_core.plugins import shared_services
@@ -15,7 +15,7 @@ from baseapp_core.tests.factories import UserFactory
 from baseapp_pages.tests.factories import PageFactory
 
 from .factories import CommentFactory
-from .test_target_visibility import staff_only_page_comments
+from .test_target_visibility import StaffOnlyPageCommentsBackend, staff_only_page_comments
 
 Comment = swapper.load_model("baseapp_comments", "Comment")
 Page = swapper.load_model("baseapp_pages", "Page")
@@ -178,3 +178,15 @@ def test_get_root_target_stops_on_a_loop() -> None:
     first = Comment.objects.get(pk=first.pk)
 
     assert get_root_target(first) is None
+
+
+def test_default_backend_cant_restrict_without_private_targets() -> None:
+    assert CommentsPermissionsBackend().can_restrict_target_comments() is False
+
+
+def test_default_backend_can_restrict_with_private_targets(private_pages) -> None:
+    assert CommentsPermissionsBackend().can_restrict_target_comments() is True
+
+
+def test_a_backend_subclass_overriding_has_perm_can_restrict() -> None:
+    assert StaffOnlyPageCommentsBackend().can_restrict_target_comments() is True

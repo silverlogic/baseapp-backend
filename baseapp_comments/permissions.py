@@ -34,6 +34,16 @@ def _is_comments_private(obj: "Model | None") -> bool:
     return False
 
 
+def _can_comments_be_private() -> bool:
+    """Whether the registered `commentable_metadata` service overrides `is_comments_private`."""
+    from baseapp_core.plugins import shared_services
+
+    service = shared_services.get("commentable_metadata")
+    if service is None:
+        return False
+    return not getattr(service.is_comments_private, "is_default_hook", False)
+
+
 def get_root_target(obj: "Model | None") -> "Model | None":
     """Walk a comment up its `target` chain to the first target that is not a comment.
 
@@ -63,8 +73,12 @@ class CommentsPermissionsBackend(BaseBackend):
                 # Anyone can view a comment
                 return True
             elif isinstance(obj, Comment):
-                if obj.target_document_id and not user_obj.has_perm(
-                    f"{app_label}.view_target_comments", obj.target
+                # Loading the target costs up to two queries per comment (more for a comment
+                # on a comment), so skip it when nothing can deny `view_target_comments`.
+                if (
+                    obj.target_document_id
+                    and self.can_restrict_target_comments()
+                    and not user_obj.has_perm(f"{app_label}.view_target_comments", obj.target)
                 ):
                     return False
 
@@ -97,11 +111,26 @@ class CommentsPermissionsBackend(BaseBackend):
             if perm == f"{app_label}.add_comment_with_profile" and obj:
                 return user_obj.has_perm(f"{profile_app_label}.use_profile", obj)
 
+    def can_restrict_target_comments(self) -> bool:
+        """Whether `view_target_comments` / `publish_comment_activity` can be denied at all.
+
+        `True` when the `commentable_metadata` service overrides `is_comments_private`, or when
+        this backend is a subclass that overrides `has_perm`. Otherwise both are always granted,
+        and `view_comment` doesn't load the comment's target. A subclass that overrides
+        `has_perm` only for unrelated permissions can return `False` to save those queries.
+        """
+        return (
+            type(self).has_perm is not CommentsPermissionsBackend.has_perm
+            or _can_comments_be_private()
+        )
+
     def _target_comments_perm(
         self, user_obj: "AbstractBaseUser | AnonymousUser", perm: str, obj: "Model | None"
     ) -> bool:
         """`view_target_comments` / `publish_comment_activity` on the target `obj`."""
         if isinstance(obj, Comment):
+            if not self.can_restrict_target_comments():
+                return True
             # The comments of a comment (its replies) belong to the root target. Ask again
             # with it, so every backend, including a project's subclass, only ever sees
             # non-comment targets for these permissions.

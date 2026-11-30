@@ -117,10 +117,9 @@ def test_paginated_comments_with_mentions_does_not_explode_query_count(
     # Cold ContentType cache (the helper clears it), so the count doesn't depend on test order.
     # Dropping the `mentions` optimizer hook re-introduces a per-comment fan-out of 9 queries
     # (DocumentId lookup + Mention COUNT + page + 3 Mention node fetches + 3 Profile DocumentId
-    # lookups), 45 for 5 comments. If this trips, read the captured SQL before bumping. Includes 2
-    # queries for the target's own comment node: view_comment loads its target (view_target_comments).
+    # lookups), 45 for 5 comments. If this trips, read the captured SQL before bumping.
     with assert_max_queries(
-        19,
+        17,
         hint=(
             "the resolver dropped the optimizer hook, the Profile prefetch lost its "
             "`mapped_public_id` annotation, or the consumer model removed "

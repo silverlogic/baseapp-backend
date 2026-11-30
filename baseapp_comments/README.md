@@ -263,6 +263,15 @@ walk the chain: they only ever see non-comment targets.
 It does not apply to `allComments`, which lists every comment to users with
 `<app_label>.view_all_comments` (a moderation permission).
 
+Query cost: while nothing can deny `view_target_comments`, which is the default (the service doesn't
+override `is_comments_private` and the backend is not a subclass overriding `has_perm`), `view_comment`
+doesn't load the comment's target, so `node(id)`, `inReplyTo` and `target` cost nothing extra. Once
+something can deny it, `view_comment` loads the target, and walks a comment target up to its root:
+up to two queries per comment returned by `node(id)`, `inReplyTo`, `target` or a subscription
+notification, more for a deeper chain. The comments lists check once per target instead. A
+subclass that overrides `has_perm` only for unrelated permissions can return `False` from
+`can_restrict_target_comments()` to keep the cheaper path.
+
 #### Overriding the permissions in a backend subclass
 
 For a rule that depends on the user and not only on the target, answer the permission in a subclass

@@ -60,6 +60,9 @@ class CommentableMetadataService(SharedServiceProvider):
         """
         return False
 
+    # Lets the permissions backend skip loading a comment's target when no target can be private.
+    is_comments_private.is_default_hook = True
+
     def get_comments_count(self, obj) -> dict:
         """Return comments count dict for obj. Uses annotation if available."""
         if hasattr(obj, "_commentable_comments_count"):

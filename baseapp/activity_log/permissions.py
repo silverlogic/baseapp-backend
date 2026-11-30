@@ -32,7 +32,8 @@ class ActivityLogPermissionsBackend(BaseBackend):
 
     def has_perm(self, user_obj, perm, obj=None) -> bool:
         # The diff of an event holds the changed values (a comment's body, for example), so a
-        # project can make it superuser-only. Defaults to public, as before.
+        # project can make it superuser-only. Defaults to public, as before; flipping the default
+        # is a breaking change pending a maintainer decision (see the README).
         if perm == self.PERM_VIEW_NODE_DIFF and not getattr(
             settings, "BASEAPP_ACTIVITY_LOG_PUBLIC_NODE_DIFF", True
         ):
