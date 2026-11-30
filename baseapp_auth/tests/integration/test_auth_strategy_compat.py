@@ -6,8 +6,11 @@ class before the class that understands them gets a chance.
 """
 
 import pytest
+from django.contrib.auth import get_user_model
 
 import baseapp_auth.tests.helpers as h
+
+User = get_user_model()
 
 UserFactory = h.get_user_factory()
 
@@ -19,7 +22,7 @@ ME_URL = "/v1/users/me"
 
 
 @pytest.fixture
-def user():
+def user() -> "User":
     return UserFactory(email=EMAIL, password=PASSWORD)  # NOSONAR
 
 

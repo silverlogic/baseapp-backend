@@ -3,8 +3,9 @@ from urllib.parse import urlparse
 
 from allauth.account.adapter import DefaultAccountAdapter
 from django.conf import settings
+from django.http import HttpRequest
 from django.urls import resolve, reverse
-from django.urls.exceptions import Resolver404
+from django.urls.exceptions import NoReverseMatch, Resolver404
 from django.utils.http import url_has_allowed_host_and_scheme
 
 
@@ -27,7 +28,7 @@ class AccountAdapter(DefaultAccountAdapter):
     - ACCOUNT_PASSWORD_CHANGE_REDIRECT_URL: Password change redirect
     """
 
-    def is_open_for_signup(self, request):
+    def is_open_for_signup(self, request: HttpRequest) -> bool:
         """
         Determine if signup is open based on the request type.
 
@@ -49,7 +50,7 @@ class AccountAdapter(DefaultAccountAdapter):
 
         return getattr(settings, "ALLAUTH_ADMIN_SIGNUP_ENABLED", False)
 
-    def _validate_and_normalize_admin_url(self, request, next_url):
+    def _validate_and_normalize_admin_url(self, request: HttpRequest, next_url: str) -> str | None:
         """
         Validate and normalize a 'next' URL parameter to ensure it's a safe admin URL.
 
@@ -85,7 +86,7 @@ class AccountAdapter(DefaultAccountAdapter):
                     pass
         return None
 
-    def get_login_redirect_url(self, request):
+    def get_login_redirect_url(self, request: HttpRequest) -> str:
         """
         Determine the redirect URL after successful login.
 
@@ -116,7 +117,7 @@ class AccountAdapter(DefaultAccountAdapter):
             return redirect_url
         return reverse(redirect_url)
 
-    def get_password_change_redirect_url(self, request):
+    def get_password_change_redirect_url(self, request: HttpRequest) -> str:
         """
         Determine the redirect URL after successful password change.
 
@@ -140,5 +141,5 @@ class AccountAdapter(DefaultAccountAdapter):
             return redirect_url
         try:
             return reverse(redirect_url)
-        except Exception:
+        except NoReverseMatch:
             return reverse("admin:index")

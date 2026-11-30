@@ -1,3 +1,4 @@
+import logging
 from math import floor
 from typing import Any, Dict
 
@@ -11,6 +12,8 @@ from django.utils.module_loading import import_string
 from django.utils.timezone import timedelta
 
 from baseapp_core.tokens import TokenGenerator
+
+logger = logging.getLogger(__name__)
 
 
 class ChangeEmailConfirmTokenGenerator(TokenGenerator):
@@ -137,6 +140,9 @@ class AllAuthUserProfileJWTTokenStrategy(AllAuthJWTTokenStrategy):
             user_data = user_serializer_class(user).data
             payload.update(user_data)
         except Exception:
-            pass
+            # The token is still valid without the extra claims, so issue it rather than fail login.
+            logger.exception(
+                "Could not add HEADLESS_JWT_USER_SERIALIZER_CLASS data to the JWT payload"
+            )
 
         return payload

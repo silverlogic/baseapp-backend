@@ -2,6 +2,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from channels.db import database_sync_to_async
+from django.contrib.auth.base_user import AbstractBaseUser
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.test import RequestFactory
 
@@ -17,7 +18,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @database_sync_to_async
-def _create_access_token(user):
+def _create_access_token(user: "AbstractBaseUser") -> str:
     from allauth.headless.tokens.strategies.jwt import JWTTokenStrategy
 
     rf = RequestFactory()

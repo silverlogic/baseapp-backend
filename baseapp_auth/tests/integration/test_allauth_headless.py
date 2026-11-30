@@ -1,3 +1,5 @@
+from collections.abc import Generator
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -6,6 +8,7 @@ from allauth.socialaccount.providers.google.views import OAuth2Error
 from django.contrib.auth import get_user_model
 from django.contrib.sites.models import Site
 from django.test import override_settings
+from rest_framework.test import APIClient
 
 import baseapp_auth.tests.helpers as h
 from baseapp_auth.tests.mixins import ApiMixin
@@ -20,7 +23,7 @@ class TestAllauthHeadlessSignup(ApiMixin):
     view_name = "headless:app:account:signup"
 
     @pytest.fixture
-    def signup_data(self):
+    def signup_data(self) -> dict[str, str]:
         return {
             "email": "newuser@example.com",
             "password": "Securepassword123.",  # NOSONAR
@@ -28,7 +31,7 @@ class TestAllauthHeadlessSignup(ApiMixin):
             "last_name": "User",
         }
 
-    def test_signup_creates_user_and_returns_tokens(self, client, signup_data):
+    def test_signup_creates_user_and_returns_tokens(self, client, signup_data) -> None:
         r = client.post(self.reverse(), signup_data)
         assert r.status_code == 200
 
@@ -43,7 +46,7 @@ class TestAllauthHeadlessSignup(ApiMixin):
         assert "refresh_token" in meta
         assert meta.get("is_authenticated")
 
-    def test_signup_with_duplicate_email_returns_error(self, client, signup_data):
+    def test_signup_with_duplicate_email_returns_error(self, client, signup_data) -> None:
         UserFactory(email=signup_data["email"])
         r = client.post(self.reverse(), signup_data)
         assert r.status_code == 400
@@ -51,7 +54,7 @@ class TestAllauthHeadlessSignup(ApiMixin):
         response_data = r.json()
         assert "errors" in response_data
 
-    def test_signup_with_weak_password_returns_error(self, client, signup_data):
+    def test_signup_with_weak_password_returns_error(self, client, signup_data) -> None:
         signup_data["password"] = "123"  # NOSONAR
         r = client.post(self.reverse(), signup_data)
         assert r.status_code == 400
@@ -59,14 +62,14 @@ class TestAllauthHeadlessSignup(ApiMixin):
         response_data = r.json()
         assert "errors" in response_data
 
-    def test_signup_email_is_normalized_to_lowercase(self, client, signup_data):
+    def test_signup_email_is_normalized_to_lowercase(self, client, signup_data) -> None:
         signup_data["email"] = "NewUser@EXAMPLE.COM"
         r = client.post(self.reverse(), signup_data)
         assert r.status_code == 200
 
         assert User.objects.filter(email="newuser@example.com").exists()
 
-    def test_signup_with_missing_email_returns_error(self, client, signup_data):
+    def test_signup_with_missing_email_returns_error(self, client, signup_data) -> None:
         del signup_data["email"]
         r = client.post(self.reverse(), signup_data)
         assert r.status_code == 400
@@ -74,7 +77,7 @@ class TestAllauthHeadlessSignup(ApiMixin):
         response_data = r.json()
         assert "errors" in response_data
 
-    def test_signup_with_missing_password_returns_error(self, client, signup_data):
+    def test_signup_with_missing_password_returns_error(self, client, signup_data) -> None:
         del signup_data["password"]
         r = client.post(self.reverse(), signup_data)
         assert r.status_code == 400
@@ -87,17 +90,19 @@ class TestAllauthHeadlessLogin(ApiMixin):
     view_name = "headless:app:account:login"
 
     @pytest.fixture
-    def login_data(self):
+    def login_data(self) -> dict[str, str]:
         return {
             "email": "testuser@example.com",
             "password": "testpassword123",  # NOSONAR
         }
 
     @pytest.fixture
-    def existing_user(self, login_data):
+    def existing_user(self, login_data) -> "User":
         return UserFactory(email=login_data["email"], password=login_data["password"])  # NOSONAR
 
-    def test_login_with_valid_credentials_returns_tokens(self, client, login_data, existing_user):
+    def test_login_with_valid_credentials_returns_tokens(
+        self, client, login_data, existing_user
+    ) -> None:
         r = client.post(self.reverse(), login_data)
         assert r.status_code == 200
 
@@ -114,7 +119,7 @@ class TestAllauthHeadlessLogin(ApiMixin):
         assert "user" in data
         assert data["user"]["email"] == login_data["email"]
 
-    def test_login_with_invalid_email_returns_error(self, client, login_data):
+    def test_login_with_invalid_email_returns_error(self, client, login_data) -> None:
         login_data["email"] = "nonexistent@example.com"
         r = client.post(self.reverse(), login_data)
         assert r.status_code == 400
@@ -122,7 +127,9 @@ class TestAllauthHeadlessLogin(ApiMixin):
         response_data = r.json()
         assert "errors" in response_data
 
-    def test_login_with_invalid_password_returns_error(self, client, login_data, existing_user):
+    def test_login_with_invalid_password_returns_error(
+        self, client, login_data, existing_user
+    ) -> None:
         login_data["password"] = "wrongpassword"  # NOSONAR
         r = client.post(self.reverse(), login_data)
         assert r.status_code == 400
@@ -130,7 +137,7 @@ class TestAllauthHeadlessLogin(ApiMixin):
         response_data = r.json()
         assert "errors" in response_data
 
-    def test_login_with_missing_email_returns_error(self, client, login_data):
+    def test_login_with_missing_email_returns_error(self, client, login_data) -> None:
         del login_data["email"]
         r = client.post(self.reverse(), login_data)
         assert r.status_code == 400
@@ -138,7 +145,7 @@ class TestAllauthHeadlessLogin(ApiMixin):
         response_data = r.json()
         assert "errors" in response_data
 
-    def test_login_with_missing_password_returns_error(self, client, login_data):
+    def test_login_with_missing_password_returns_error(self, client, login_data) -> None:
         del login_data["password"]
         r = client.post(self.reverse(), login_data)
         assert r.status_code == 400
@@ -152,7 +159,9 @@ class TestAllauthHeadlessLogout(ApiMixin):
     protected_endpoint = "/v1/users/me"
 
     @pytest.fixture
-    def authenticated_client_with_tokens(self, client):
+    def authenticated_client_with_tokens(
+        self, client
+    ) -> Generator[tuple[APIClient, str, str, "User"], None, None]:
         user = UserFactory(email="testuser@example.com", password="testpass123")  # NOSONAR
 
         login_response = client.post(
@@ -170,7 +179,7 @@ class TestAllauthHeadlessLogout(ApiMixin):
 
         client.credentials()
 
-    def test_logout_invalidates_access_token(self, authenticated_client_with_tokens):
+    def test_logout_invalidates_access_token(self, authenticated_client_with_tokens) -> None:
         client, _, _, _ = authenticated_client_with_tokens
 
         r = client.delete(self.reverse())
@@ -179,7 +188,7 @@ class TestAllauthHeadlessLogout(ApiMixin):
         r = client.get(self.protected_endpoint)
         assert r.status_code == 401
 
-    def test_logout_without_authentication_returns_error(self, client):
+    def test_logout_without_authentication_returns_error(self, client) -> None:
         r = client.delete(self.reverse())
         assert r.status_code == 401
 
@@ -188,7 +197,7 @@ class TestAllauthHeadlessTokenRefresh(ApiMixin):
     view_name = "headless:app:tokens:refresh"
 
     @pytest.fixture
-    def refresh_token(self, client):
+    def refresh_token(self, client) -> str:
         user = UserFactory(email="testuser@example.com", password="testpass123")  # NOSONAR
 
         login_response = client.post(
@@ -197,11 +206,9 @@ class TestAllauthHeadlessTokenRefresh(ApiMixin):
         )
 
         response_data = login_response.json()
-        refresh_token = response_data.get("meta").get("refresh_token")
+        return response_data.get("meta").get("refresh_token")
 
-        yield refresh_token
-
-    def test_refresh_with_valid_token_returns_new_tokens(self, client, refresh_token):
+    def test_refresh_with_valid_token_returns_new_tokens(self, client, refresh_token) -> None:
         r = client.post(self.reverse(), {"refresh_token": refresh_token})
         assert r.status_code == 200
 
@@ -215,14 +222,14 @@ class TestAllauthHeadlessTokenRefresh(ApiMixin):
         if "refresh_token" in data:
             assert data["refresh_token"] != refresh_token
 
-    def test_refresh_with_invalid_token_returns_error(self, client):
+    def test_refresh_with_invalid_token_returns_error(self, client) -> None:
         r = client.post(self.reverse(), {"refresh_token": "invalid_token"})
         assert r.status_code == 400
 
         response_data = r.json()
         assert response_data.get("status") == 400
 
-    def test_refresh_with_missing_token_returns_error(self, client):
+    def test_refresh_with_missing_token_returns_error(self, client) -> None:
         r = client.post(self.reverse(), {})
         assert r.status_code == 400
 
@@ -234,18 +241,18 @@ class TestAllauthHeadlessPasswordReset(ApiMixin):
     view_name = "headless:app:account:request_password_reset"
 
     @pytest.fixture
-    def existing_user(self):
+    def existing_user(self) -> "User":
         return UserFactory(email="testuser@example.com", password="oldpassword123")  # NOSONAR
 
-    def test_password_reset_request_returns_success(self, client, existing_user):
+    def test_password_reset_request_returns_success(self, client, existing_user) -> None:
         r = client.post(self.reverse(), {"email": existing_user.email})
         assert r.status_code in [200, 302]
 
-    def test_password_reset_request_with_nonexistent_email_returns_success(self, client):
+    def test_password_reset_request_with_nonexistent_email_returns_success(self, client) -> None:
         r = client.post(self.reverse(), {"email": "nonexistent@example.com"})
         assert r.status_code in [200, 302]
 
-    def test_password_reset_request_with_missing_email_returns_error(self, client):
+    def test_password_reset_request_with_missing_email_returns_error(self, client) -> None:
         r = client.post(self.reverse(), {})
         assert r.status_code == 400
 
@@ -258,7 +265,7 @@ class TestAllauthHeadlessProtectedEndpoints(ApiMixin):
     protected_endpoint = "/v1/users/me"
 
     @pytest.fixture
-    def authenticated_client(self, client):
+    def authenticated_client(self, client) -> Generator[tuple[APIClient, "User"], None, None]:
         user = UserFactory(email="testuser@example.com", password="testpass123")  # NOSONAR
 
         login_response = client.post(
@@ -274,7 +281,9 @@ class TestAllauthHeadlessProtectedEndpoints(ApiMixin):
 
         client.credentials()
 
-    def test_protected_endpoint_with_valid_token_returns_user_data(self, authenticated_client):
+    def test_protected_endpoint_with_valid_token_returns_user_data(
+        self, authenticated_client
+    ) -> None:
         client, user = authenticated_client
         r = client.get(self.protected_endpoint)
         assert r.status_code == 200
@@ -283,21 +292,21 @@ class TestAllauthHeadlessProtectedEndpoints(ApiMixin):
         assert "email" in response_data
         assert response_data["email"] == user.email
 
-    def test_protected_endpoint_rejects_invalid_token(self, client):
+    def test_protected_endpoint_rejects_invalid_token(self, client) -> None:
         client.credentials(HTTP_AUTHORIZATION="Bearer invalid_token")
         r = client.get(self.protected_endpoint)
         assert r.status_code == 401
 
-    def test_protected_endpoint_rejects_missing_token(self, client):
+    def test_protected_endpoint_rejects_missing_token(self, client) -> None:
         r = client.get(self.protected_endpoint)
         assert r.status_code == 401
 
-    def test_protected_endpoint_rejects_malformed_authorization_header(self, client):
+    def test_protected_endpoint_rejects_malformed_authorization_header(self, client) -> None:
         client.credentials(HTTP_AUTHORIZATION="InvalidFormat token123")
         r = client.get(self.protected_endpoint)
         assert r.status_code == 401
 
-    def test_protected_endpoint_rejects_expired_token(self, client):
+    def test_protected_endpoint_rejects_expired_token(self, client) -> None:
         client.credentials(
             HTTP_AUTHORIZATION="Bearer eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ0b2tlbl90eXBlIjoiYWNjZXNzIiwiZXhwIjoxNjAwMDAwMDAwLCJqdGkiOiJ0ZXN0In0.invalid"
         )
@@ -309,11 +318,11 @@ class TestAllauthHeadlessGoogleOAuth(ApiMixin):
     view_name = "headless:app:socialaccount:provider_token"
 
     @pytest.fixture
-    def google_client_id(self):
+    def google_client_id(self) -> str:
         return "google-client-id"
 
     @pytest.fixture
-    def google_social_app(self, google_client_id):
+    def google_social_app(self, google_client_id) -> SocialApp:
         social_app = SocialApp.objects.create(
             provider="google",
             name="Google",
@@ -327,7 +336,7 @@ class TestAllauthHeadlessGoogleOAuth(ApiMixin):
         return social_app
 
     @pytest.fixture
-    def provider_payload(self, google_client_id):
+    def provider_payload(self, google_client_id) -> dict[str, Any]:
         return {
             "provider": "google",
             "process": "login",
@@ -338,7 +347,7 @@ class TestAllauthHeadlessGoogleOAuth(ApiMixin):
         }
 
     @staticmethod
-    def _google_identity(email):
+    def _google_identity(email: str) -> dict[str, Any]:
         return {
             "sub": "google-user-id-123",
             "email": email,
@@ -355,7 +364,7 @@ class TestAllauthHeadlessGoogleOAuth(ApiMixin):
         client,
         google_social_app,
         provider_payload,
-    ):
+    ) -> None:
         mock_verify_and_decode.return_value = self._google_identity("google.new@example.com")
 
         r = client.post(self.reverse(), provider_payload)
@@ -380,7 +389,7 @@ class TestAllauthHeadlessGoogleOAuth(ApiMixin):
         client,
         google_social_app,
         provider_payload,
-    ):
+    ) -> None:
         """With SOCIALACCOUNT_EMAIL_AUTHENTICATION disabled, existing local user gets 401."""
         existing_user = UserFactory(email="google.existing@example.com")
         mock_verify_and_decode.return_value = self._google_identity(existing_user.email)
@@ -409,7 +418,7 @@ class TestAllauthHeadlessGoogleOAuth(ApiMixin):
         client,
         google_social_app,
         provider_payload,
-    ):
+    ) -> None:
         """With EMAIL_AUTHENTICATION enabled, existing local user gets tokens and no duplicate."""
         existing_user = UserFactory(email="google.existing@example.com")
         mock_verify_and_decode.return_value = self._google_identity(existing_user.email)
@@ -433,7 +442,7 @@ class TestAllauthHeadlessGoogleOAuth(ApiMixin):
         client,
         google_social_app,
         provider_payload,
-    ):
+    ) -> None:
         mock_verify_and_decode.side_effect = OAuth2Error("invalid token")
 
         r = client.post(self.reverse(), provider_payload)
@@ -449,7 +458,7 @@ class TestAllauthHeadlessGoogleOAuth(ApiMixin):
         client,
         google_social_app,
         provider_payload,
-    ):
+    ) -> None:
         provider_payload["token"]["client_id"] = "different-client-id"
 
         r = client.post(self.reverse(), provider_payload)
@@ -460,7 +469,9 @@ class TestAllauthHeadlessGoogleOAuth(ApiMixin):
         assert "errors" in response_data
         assert any(error.get("param") == "token" for error in response_data["errors"])
 
-    def test_google_login_with_missing_provider_returns_error(self, client, provider_payload):
+    def test_google_login_with_missing_provider_returns_error(
+        self, client, provider_payload
+    ) -> None:
         del provider_payload["provider"]
 
         r = client.post(self.reverse(), provider_payload)
@@ -476,7 +487,7 @@ class TestAllauthHeadlessGoogleOAuth(ApiMixin):
         client,
         google_social_app,
         provider_payload,
-    ):
+    ) -> None:
         provider_payload["token"] = "invalid-token-shape"
 
         r = client.post(self.reverse(), provider_payload)
