@@ -50,3 +50,103 @@ def test_staff_can_log_in_to_admin_through_allauth(django_client) -> None:
     assert r.status_code == 302
     assert r["Location"] == "/admin/"
     assert django_client.get("/admin/").status_code == 200
+
+
+PASSWORD = "testpassword123"  # NOSONAR
+OFF_SITE_NEXT = ["https://evil.com/x", "//evil.com/x", "https://evil.com"]
+
+
+@pytest.fixture
+def staff_user():
+    return UserFactory(
+        email="staff@example.com", password=PASSWORD, is_staff=True, is_superuser=True
+    )
+
+
+@pytest.fixture
+def non_staff_user():
+    return UserFactory(email="member@example.com", password=PASSWORD, is_staff=False)
+
+
+def _allauth_login(client, user, next_url: str, entry: str = "/accounts/login/"):
+    """POST the allauth login form, entering through `entry` (allauth or the admin URL)."""
+    login_url = f"{entry}?next={next_url}"
+    if entry.startswith("/admin/"):
+        r = client.get(login_url)
+        assert r.status_code == 302
+        login_url = r["Location"]
+        assert login_url.startswith("/accounts/login/")
+    return client.post(login_url, {"login": user.email, "password": PASSWORD})
+
+
+# ALLOWED_HOSTS is ["*"] in the test settings, as in the templates: allauth would trust any host.
+@pytest.mark.parametrize("entry", ["/accounts/login/", "/admin/login/"])
+@pytest.mark.parametrize("next_url", OFF_SITE_NEXT)
+def test_login_ignores_off_site_next(django_client, staff_user, entry, next_url) -> None:
+    r = _allauth_login(django_client, staff_user, next_url, entry)
+
+    assert r.status_code == 302
+    assert r["Location"] == "/admin/"
+
+
+@pytest.mark.parametrize("entry", ["/accounts/login/", "/admin/login/"])
+def test_login_follows_same_site_next(django_client, staff_user, entry) -> None:
+    r = _allauth_login(django_client, staff_user, "/admin/users/", entry)
+
+    assert r.status_code == 302
+    assert r["Location"] == "/admin/users/"
+
+
+def test_signed_in_user_is_not_sent_off_site_by_next(django_client, staff_user) -> None:
+    django_client.force_login(staff_user)
+
+    r = django_client.get("/accounts/login/?next=https://evil.com/x")
+
+    assert r.status_code == 302
+    assert "evil.com" not in r["Location"]
+
+
+def test_adapter_is_safe_url_ignores_wildcard_allowed_host(rf, settings) -> None:
+    from allauth.core import context
+
+    from baseapp_auth.allauth.account.adapter import AccountAdapter
+
+    settings.ALLOWED_HOSTS = ["*", ".example.org"]
+    adapter = AccountAdapter()
+    with context.request_context(rf.get("/", HTTP_HOST="testserver")):
+        assert adapter.is_safe_url("/admin/")
+        assert adapter.is_safe_url("http://testserver/admin/")
+        assert adapter.is_safe_url("http://app.example.org/x")
+        assert not adapter.is_safe_url("https://evil.com/x")
+        assert not adapter.is_safe_url("//evil.com/x")
+        assert not adapter.is_safe_url("")
+
+
+def test_signed_in_non_staff_user_gets_admin_not_authorized_page(
+    django_client, non_staff_user
+) -> None:
+    django_client.force_login(non_staff_user)
+
+    r = django_client.get("/admin/login/?next=/admin/")
+
+    assert r.status_code == 200
+    assert "admin/login.html" in [t.name for t in r.templates]
+    assert "not authorized to access this page" in r.content.decode()
+
+
+def test_non_staff_sign_in_through_admin_does_not_loop(django_client, non_staff_user) -> None:
+    r = _allauth_login(django_client, non_staff_user, "/admin/", "/admin/login/")
+    assert r.status_code == 302
+
+    r = django_client.get(r["Location"], follow=True)
+
+    assert r.status_code == 200
+    assert len(r.redirect_chain) <= 2
+    assert "not authorized to access this page" in r.content.decode()
+
+
+def test_anonymous_admin_login_still_redirects_to_allauth(django_client) -> None:
+    r = django_client.get("/admin/login/?next=/admin/")
+
+    assert r.status_code == 302
+    assert r["Location"].startswith("/accounts/login/")

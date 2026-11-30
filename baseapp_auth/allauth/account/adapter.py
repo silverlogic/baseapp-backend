@@ -2,8 +2,10 @@ import posixpath
 from urllib.parse import urlparse
 
 from allauth.account.adapter import DefaultAccountAdapter
+from allauth.core import context
 from django.conf import settings
 from django.http import HttpRequest
+from django.http.request import validate_host
 from django.urls import resolve, reverse
 from django.urls.exceptions import NoReverseMatch, Resolver404
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -49,6 +51,35 @@ class AccountAdapter(DefaultAccountAdapter):
                 return True
 
         return getattr(settings, "ALLAUTH_ADMIN_SIGNUP_ENABLED", False)
+
+    def is_safe_url(self, url: str | None) -> bool:
+        """
+        Whether a redirect target (e.g. the login ``next`` parameter) stays on a trusted host.
+
+        allauth trusts every host ``ALLOWED_HOSTS`` matches, so the ``"*"`` wildcard (common in
+        container deployments that validate hosts upstream) would make any off-site URL safe:
+        an open redirect. Here ``"*"`` is ignored: only the request's own host, explicitly
+        listed hosts and ``CSRF_TRUSTED_ORIGINS`` hosts are trusted. Relative paths stay safe.
+        """
+        if not url:
+            return False
+
+        request = context.request
+        host_patterns = [host for host in settings.ALLOWED_HOSTS if host != "*"]
+        allowed_hosts = {request.get_host()}
+        allowed_hosts.update(
+            urlparse(origin).netloc for origin in getattr(settings, "CSRF_TRUSTED_ORIGINS", [])
+        )
+
+        # ALLOWED_HOSTS also supports ".example.com" subdomain patterns, which
+        # url_has_allowed_host_and_scheme() doesn't understand: resolve them here.
+        target_host = urlparse(url).netloc
+        if target_host and validate_host(target_host, host_patterns):
+            allowed_hosts.add(target_host)
+
+        return url_has_allowed_host_and_scheme(
+            url, allowed_hosts=allowed_hosts, require_https=request.is_secure()
+        )
 
     def _validate_and_normalize_admin_url(self, request: HttpRequest, next_url: str) -> str | None:
         """
