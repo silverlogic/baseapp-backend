@@ -49,7 +49,7 @@ class CommentableMetadataService(SharedServiceProvider):
         metadata = self.get_metadata(obj)
         return metadata.is_comments_enabled if metadata else True
 
-    def is_comments_private(self, obj) -> bool:
+    def is_comments_private(self, obj: models.Model) -> bool:
         """Return whether the comments of obj are private, for example internal notes on a record.
 
         `False` by default. A project marks targets private by subclassing this service and

@@ -29,9 +29,9 @@ def _is_comments_private(obj: "Model | None") -> bool:
 
     if obj is None:
         return False
-    if service := shared_services.get("commentable_metadata"):
-        return service.is_comments_private(obj)
-    return False
+    service = shared_services.get("commentable_metadata")
+    hook = getattr(service, "is_comments_private", None)
+    return bool(hook(obj)) if hook else False
 
 
 def _can_comments_be_private() -> bool:
@@ -39,9 +39,12 @@ def _can_comments_be_private() -> bool:
     from baseapp_core.plugins import shared_services
 
     service = shared_services.get("commentable_metadata")
-    if service is None:
-        return False
-    return not getattr(service.is_comments_private, "is_default_hook", False)
+    hook = getattr(service, "is_comments_private", None)
+    return hook is not None and not getattr(hook, "is_default_hook", False)
+
+
+# Deeper comment-on-comment chains are treated as unresolvable (and so as private).
+MAX_TARGET_CHAIN_DEPTH = 32
 
 
 def get_root_target(obj: "Model | None") -> "Model | None":
@@ -49,15 +52,35 @@ def get_root_target(obj: "Model | None") -> "Model | None":
 
     A comment can be the target of other comments, so the comments of a comment belong to the
     root target's comments. Returns `obj` itself when it is not a comment, and `None` when the
-    chain ends without a target (or loops).
+    chain can't be resolved: it ends without a target, its target object is gone, it loops, or it
+    is deeper than `MAX_TARGET_CHAIN_DEPTH`.
     """
-    seen: set = set()
+    seen: set[object] = set()
     while isinstance(obj, Comment):
-        if obj.pk in seen or not obj.target_document_id:
+        if obj.pk in seen or len(seen) >= MAX_TARGET_CHAIN_DEPTH or not obj.target_document_id:
             return None
         seen.add(obj.pk)
         obj = obj.target
     return obj
+
+
+def is_comment_activity_public(user_obj: "AbstractBaseUser", target: "Model | None") -> bool:
+    """`publish_comment_activity` on `target`, asked of the backends without Django's superuser
+    shortcut: a superuser's note on a private target must stay private too.
+    """
+    from django.contrib.auth import get_backends
+    from django.core.exceptions import PermissionDenied
+
+    perm = f"{app_label}.publish_comment_activity"
+    for backend in get_backends():
+        if not hasattr(backend, "has_perm"):
+            continue
+        try:
+            if backend.has_perm(user_obj, perm, target):
+                return True
+        except PermissionDenied:
+            return False
+    return False
 
 
 class CommentsPermissionsBackend(BaseBackend):
@@ -78,8 +101,10 @@ class CommentsPermissionsBackend(BaseBackend):
                 if (
                     obj.target_document_id
                     and self.can_restrict_target_comments()
-                    and not user_obj.has_perm(f"{app_label}.view_target_comments", obj.target)
+                    and not user_obj.has_perm(f"{app_label}.view_target_comments", obj)
                 ):
+                    # Asked with the comment itself, which resolves to the same root target
+                    # as its own target does, and fails closed when that can't be resolved.
                     return False
 
                 if obj.status == CommentStatus.PUBLISHED:
@@ -114,15 +139,13 @@ class CommentsPermissionsBackend(BaseBackend):
     def can_restrict_target_comments(self) -> bool:
         """Whether `view_target_comments` / `publish_comment_activity` can be denied at all.
 
-        `True` when the `commentable_metadata` service overrides `is_comments_private`, or when
-        this backend is a subclass that overrides `has_perm`. Otherwise both are always granted,
-        and `view_comment` doesn't load the comment's target. A subclass that overrides
-        `has_perm` only for unrelated permissions can return `False` to save those queries.
+        `True` when the `commentable_metadata` service overrides `is_comments_private`, or for any
+        subclass of this backend. Otherwise both are always granted, and `view_comment` doesn't
+        load the comment's target. A subclass that never restricts either permission can return
+        `False` to save those queries. A separate backend can't restrict them (Django grants a
+        permission when any backend does), so it doesn't count.
         """
-        return (
-            type(self).has_perm is not CommentsPermissionsBackend.has_perm
-            or _can_comments_be_private()
-        )
+        return type(self) is not CommentsPermissionsBackend or _can_comments_be_private()
 
     def _target_comments_perm(
         self, user_obj: "AbstractBaseUser | AnonymousUser", perm: str, obj: "Model | None"
@@ -134,7 +157,14 @@ class CommentsPermissionsBackend(BaseBackend):
             # The comments of a comment (its replies) belong to the root target. Ask again
             # with it, so every backend, including a project's subclass, only ever sees
             # non-comment targets for these permissions.
-            return user_obj.has_perm(perm, get_root_target(obj))
+            root = get_root_target(obj)
+            if root is None:
+                # An unresolvable chain (orphaned, looped, too deep) fails closed, like a
+                # private target.
+                if perm == f"{app_label}.view_target_comments":
+                    return user_obj.has_perm(f"{app_label}.view_all_comments")
+                return False
+            return user_obj.has_perm(perm, root)
 
         if perm == f"{app_label}.view_target_comments":
             # Read gate for the comments of a target (obj): its comments, its comments count,

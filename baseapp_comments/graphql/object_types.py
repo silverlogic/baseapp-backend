@@ -2,6 +2,7 @@ import graphene
 import swapper
 from django.conf import settings
 from django.db import models
+from django.http import HttpRequest
 from query_optimizer import DjangoConnectionField
 from query_optimizer.typing import GQLInfo
 
@@ -45,11 +46,16 @@ def _can_view_target_comments(target: models.Model, info: GQLInfo) -> bool:
     """Whether the current user may read the comments of `target` (see the README).
 
     The comments of a comment belong to its root target, which every comment with the same
-    `target_document_id` shares. The answer is kept for the request, so the replies of each row of
-    a comments list don't walk the same chain again.
+    `target_document_id` shares. Over HTTP the answer is kept for the request, so the replies of
+    each row of a comments list don't walk the same chain again. A subscription's context lives
+    as long as the subscription, so it is not cached there.
     """
     perm = f"{app_label}.view_target_comments"
-    if not (isinstance(target, Comment) and target.target_document_id):
+    if not (
+        isinstance(target, Comment)
+        and target.target_document_id
+        and isinstance(info.context, HttpRequest)
+    ):
         return info.context.user.has_perm(perm, target)
     cache = getattr(info.context, "_baseapp_view_target_comments", None)
     if cache is None:

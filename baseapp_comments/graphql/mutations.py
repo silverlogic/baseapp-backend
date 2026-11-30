@@ -17,6 +17,7 @@ from baseapp_core.graphql import (
 )
 from baseapp_core.plugins import shared_services
 
+from ..permissions import is_comment_activity_public
 from .object_types import CommentsInterface, viewable_comment
 
 Comment = swapper.load_model("baseapp_comments", "Comment")
@@ -32,7 +33,7 @@ def _set_public_activity(info: graphene.ResolveInfo, verb: str, target: Model | 
     service = shared_services.get("activity_log")
     if not service:
         return
-    if info.context.user.has_perm(f"{app_label}.publish_comment_activity", target):
+    if is_comment_activity_public(info.context.user, target):
         service.set_public_activity(verb=verb)
     else:
         # The activity log records one entry per request, so an earlier or later public

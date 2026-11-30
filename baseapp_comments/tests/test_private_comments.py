@@ -1,14 +1,11 @@
 """`is_comments_private` and the root target of a comment chain (see the README)."""
 
-from collections.abc import Generator
-
 import pytest
 import swapper
 from django.contrib.auth.models import Permission
 
 from baseapp.content_feed.tests.factories import ContentPostFactory
 from baseapp_comments.permissions import CommentsPermissionsBackend, get_root_target
-from baseapp_comments.services import CommentableMetadataService
 from baseapp_core.models import DocumentId
 from baseapp_core.plugins import shared_services
 from baseapp_core.tests.factories import UserFactory
@@ -22,22 +19,6 @@ Page = swapper.load_model("baseapp_pages", "Page")
 app_label = Comment._meta.app_label
 
 pytestmark = pytest.mark.django_db
-
-
-class PrivatePagesMetadataService(CommentableMetadataService):
-    """The comments of every page are private; other targets keep the defaults."""
-
-    def is_comments_private(self, obj) -> bool:
-        return isinstance(obj, Page)
-
-
-@pytest.fixture
-def private_pages() -> Generator[None, None, None]:
-    """Register the service the way a project does, and put the default one back afterwards."""
-    original = shared_services.get("commentable_metadata")
-    shared_services.register(PrivatePagesMetadataService())
-    yield
-    shared_services.register(original)
 
 
 COMMENT_RELATIONS_QUERY = """
@@ -190,3 +171,65 @@ def test_default_backend_can_restrict_with_private_targets(private_pages) -> Non
 
 def test_a_backend_subclass_overriding_has_perm_can_restrict() -> None:
     assert StaffOnlyPageCommentsBackend().can_restrict_target_comments() is True
+
+
+def test_a_looped_chain_fails_closed(private_pages) -> None:
+    first = CommentFactory(target=PageFactory())
+    second = CommentFactory(target=first)
+    Comment.objects.filter(pk=first.pk).update(
+        target_document=DocumentId.get_or_create_for_object(second)
+    )
+    user = UserFactory()
+
+    assert not user.has_perm(f"{app_label}.view_target_comments", second)
+    assert not user.has_perm(f"{app_label}.view_comment", second)
+    assert not user.has_perm(f"{app_label}.publish_comment_activity", second)
+
+
+def test_a_comment_whose_target_is_gone_fails_closed(private_pages) -> None:
+    """The target row is gone but its DocumentId is left, so the comment has no root target."""
+    comment = CommentFactory(target=ContentPostFactory())
+    DocumentId.objects.filter(pk=comment.target_document_id).update(object_id=999_999_999)
+    comment = Comment.objects.get(pk=comment.pk)
+    user = UserFactory()
+
+    assert not user.has_perm(f"{app_label}.view_comment", comment)
+    assert not user.has_perm(f"{app_label}.publish_comment_activity", comment)
+
+
+def test_a_too_deep_chain_fails_closed(private_pages, monkeypatch) -> None:
+    from baseapp_comments import permissions
+
+    monkeypatch.setattr(permissions, "MAX_TARGET_CHAIN_DEPTH", 2)
+    deep = CommentFactory(target=CommentFactory(target=CommentFactory(target=ContentPostFactory())))
+
+    assert get_root_target(deep) is None
+    assert not UserFactory().has_perm(f"{app_label}.view_comment", deep)
+
+
+class OverridesAHelperOnly(CommentsPermissionsBackend):
+    def _target_comments_perm(self, user_obj, perm, obj):
+        return False
+
+
+def test_any_backend_subclass_can_restrict() -> None:
+    """Not only one overriding `has_perm`: overriding a helper must not hit the fast path."""
+    assert OverridesAHelperOnly().can_restrict_target_comments() is True
+
+
+def test_a_service_without_the_hook_makes_nothing_private() -> None:
+    from baseapp_comments import permissions
+
+    class LegacyService:
+        service_name = "commentable_metadata"
+
+        def is_available(self) -> bool:
+            return True
+
+    original = shared_services.get("commentable_metadata")
+    shared_services.register(LegacyService())
+    try:
+        assert permissions._is_comments_private(PageFactory()) is False
+        assert permissions._can_comments_be_private() is False
+    finally:
+        shared_services.register(original)

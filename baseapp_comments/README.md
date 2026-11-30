@@ -237,10 +237,15 @@ can't drift apart:
 The app label follows your swapped `Comment` model. Both permission names stay override points: a
 backend subclass can answer either one differently (see below).
 
-When `obj` is a comment (the target of a comment on a comment, at any depth), the backend walks up
-the `target` chain to the first target that is not a comment and asks again with it. A nested reply
-is therefore exactly as private as its root target. Neither the hook nor a backend subclass has to
-walk the chain: they only ever see non-comment targets.
+When `obj` is a comment (the target of a comment on a comment, at any depth), the default backend
+walks up the `target` chain to the first target that is not a comment and asks again with it. A
+comment nested on a private target is therefore as private as that root target. The hook only ever
+receives non-comment targets. A chain that can't be resolved (its target object is gone, it loops,
+or it is deeper than `MAX_TARGET_CHAIN_DEPTH`) is treated like a private target.
+
+A reply (`inReplyTo`) follows its own `target`, which the client chooses: a reply posted to a public
+target in reply to a private comment is public, but its `inReplyTo` returns `null` to users who may
+not read the private comment, and only those who may read it can post such a reply.
 
 `view_target_comments` applies to:
 
@@ -264,18 +269,22 @@ It does not apply to `allComments`, which lists every comment to users with
 `<app_label>.view_all_comments` (a moderation permission).
 
 Query cost: while nothing can deny `view_target_comments`, which is the default (the service doesn't
-override `is_comments_private` and the backend is not a subclass overriding `has_perm`), `view_comment`
+override `is_comments_private` and the backend is not a subclass), `view_comment`
 doesn't load the comment's target, so `node(id)`, `inReplyTo` and `target` cost nothing extra. Once
 something can deny it, `view_comment` loads the target, and walks a comment target up to its root:
 up to two queries per comment returned by `node(id)`, `inReplyTo`, `target` or a subscription
 notification, more for a deeper chain. The comments lists check once per target instead. A
-subclass that overrides `has_perm` only for unrelated permissions can return `False` from
+subclass that never restricts either permission can return `False` from
 `can_restrict_target_comments()` to keep the cheaper path.
 
 #### Overriding the permissions in a backend subclass
 
 For a rule that depends on the user and not only on the target, answer the permission in a subclass
-of the backend. `obj` is never a comment there, so there is no chain to walk:
+of the backend. Your `has_perm` is called first with whatever `obj` the caller passed, a comment
+included. Match only the targets you restrict and pass everything else, comments in particular, to
+`super()`: the base class resolves a comment to its root target and asks every backend again with
+it, so your rule then applies to nested comments without walking the chain. An allow-list that
+grants on a comment obj itself (`return getattr(obj, "is_public", True)`) would skip that:
 
 ```python
 from baseapp_comments.permissions import CommentsPermissionsBackend
@@ -304,10 +313,11 @@ With `baseapp.activity_log` installed, `commentCreate`, `commentUpdate` and `com
 activity as public, so anyone can list it in `activityLogs`: the entry, the change diff of the
 comment and the comment itself through `NodeLogEvent.obj`. They log it as public only when
 `baseapp_comments.publish_comment_activity` is granted on the comment's target, which the default
-backend denies wherever `is_comments_private` is `True`. It is checked only after the mutation's own
-permission checks pass. A request that changes a private comment keeps its whole activity entry
-private (see `set_private_activity` in `baseapp.activity_log`), even if it also runs public
-mutations.
+backend denies wherever `is_comments_private` is `True`. It is asked of the backends directly,
+without Django's superuser shortcut, so a superuser's note on a private target stays private too,
+and only after the mutation's own permission checks pass. A request that changes a private comment
+keeps its whole activity entry private (see `set_private_activity` in `baseapp.activity_log`), even
+if it also runs public mutations.
 
 `NodeLogEvent.obj` does not check `view_target_comments` itself, so keeping the activity private is
 what keeps a private comment out of it.
@@ -325,9 +335,10 @@ No migrations. Every new permission, hook and setting defaults to the previous b
   `view_comment` (for example an update to a soft-deleted comment).
 - Replying to, or commenting on, a comment the user may not `view_comment` is refused, and
   `reactionToggle` / `reportCreate` refuse a target that `node(id)` hides.
-- A project that overrode `view_target_comments` / `publish_comment_activity` for comment objs
-  (to walk replies up to their target) can drop that code: the backend now asks again with the
-  root target.
+- A project that walked comment objs up to their target in its own backend can drop that code, as
+  long as it passes comment objs to `super()`: the base class asks again with the root target.
+- A `commentable_metadata` service that doesn't subclass `CommentableMetadataService` keeps working:
+  without `is_comments_private`, no target is private.
 
 ## How to Develop
 

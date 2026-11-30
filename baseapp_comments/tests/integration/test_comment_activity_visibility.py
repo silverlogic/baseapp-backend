@@ -210,19 +210,6 @@ ACTIVITY_LOGS_WITH_EVENTS_GRAPHQL = """
 """
 
 
-@pytest.fixture
-def private_pages():
-    """Only `is_comments_private`: the default backend, no permission override."""
-    from baseapp_core.plugins import shared_services
-
-    from ..test_private_comments import PrivatePagesMetadataService
-
-    original = shared_services.get("commentable_metadata")
-    shared_services.register(PrivatePagesMetadataService())
-    yield
-    shared_services.register(original)
-
-
 @pytest.mark.parametrize("on_a_nested_reply", [False, True])
 def test_a_private_target_keeps_the_comment_body_out_of_activity_logs(
     private_pages, django_user_client, graphql_user_client, graphql_client, on_a_nested_reply
@@ -275,3 +262,21 @@ def test_a_public_target_shows_the_comment_body_in_activity_logs(
         f"{app_label}.add_comment"
     ]
     assert "public note" in str(content)
+
+
+def test_a_superusers_note_on_a_private_target_stays_out_of_activity_logs(
+    private_pages, django_user_client, graphql_user_client, graphql_client
+) -> None:
+    """Django's `has_perm` grants a superuser everything; publishing must not go through it."""
+    django_user_client.user.is_superuser = True
+    django_user_client.user.save()
+
+    created = graphql_user_client(
+        COMMENT_CREATE_GRAPHQL,
+        variables={"input": {"targetObjectId": PageFactory().relay_id, "body": "staff note"}},
+    ).json()
+
+    assert "errors" not in created, created
+    assert _public_verbs() == []
+    content = graphql_client(ACTIVITY_LOGS_WITH_EVENTS_GRAPHQL).json()
+    assert content["data"]["activityLogs"]["edges"] == []
