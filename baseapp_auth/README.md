@@ -179,7 +179,7 @@ The implementation follows OAuth2-style token flow:
 ```python
 from baseapp_auth.settings import (
     ACCOUNT_ADAPTER,
-    ACCOUNT_AUTHENTICATION_METHOD,
+    ACCOUNT_LOGIN_METHODS,
     ACCOUNT_EMAIL_VERIFICATION,
     ACCOUNT_SIGNUP_FIELDS,
     ACCOUNT_SIGNUP_FORM_CLASS,
@@ -304,25 +304,25 @@ See [django-allauth documentation](https://docs.allauth.org/en/dev/headless/) fo
 
 #### WebSocket Consumer
 
-The `GRAPHQL_WS_CONSUMER` setting is automatically available (imported from `baseapp_auth.settings`). It defaults to `baseapp_core.graphql.consumers.GraphqlWsJWTAuthenticatedConsumer` (simplejwt).
-
-When using allauth headless JWT authentication with GraphQL WebSockets, override the setting in your `settings/base.py`:
+`GRAPHQL_WS_CONSUMER` is defined in `baseapp_auth.settings` (available through `from baseapp_auth.settings import *`) and defaults to the allauth consumer, which validates allauth access tokens and falls back to SimpleJWT:
 
 ```python
 GRAPHQL_WS_CONSUMER = "baseapp_auth.graphql.consumers.GraphqlWsAllAuthJWTAuthenticatedConsumer"
 ```
 
+Route it from your ASGI app with `import_string(settings.GRAPHQL_WS_CONSUMER).as_asgi()`. Set it to `baseapp_core.graphql.consumers.GraphqlWsJWTAuthenticatedConsumer` for SimpleJWT only.
+
 #### JWT Authentication Middleware
 
-The `GRAPHQL_JWT_AUTHENTICATION_MIDDLEWARE` setting is automatically available (imported from `baseapp_auth.settings`). It defaults to `baseapp_core.graphql.middlewares.JWTAuthentication` (simplejwt).
-
-When using allauth headless JWT authentication with GraphQL HTTP queries, override the setting in your `settings/base.py`:
+`GRAPHQL_JWT_AUTHENTICATION_MIDDLEWARE` is defined in `baseapp_auth.settings` too and defaults to the allauth middleware:
 
 ```python
 GRAPHQL_JWT_AUTHENTICATION_MIDDLEWARE = "baseapp_auth.graphql.middlewares.AllauthJWTTokenAuthentication"
 ```
 
-This setting is used in the `GRAPHENE["MIDDLEWARE"]` configuration.
+Add it to `GRAPHENE["MIDDLEWARE"]`. It authenticates allauth access tokens and hands any other Bearer token to SimpleJWT, so allauth and SimpleJWT clients both resolve `me` over GraphQL, as they do over REST. A token neither accepts is rejected. DRF `Token` headers pass through to `baseapp_core.graphql.TokenAuthentication` if that is configured.
+
+The core `baseapp_core.graphql.JWTAuthentication` and `TokenAuthentication` middlewares leave a request alone when an earlier middleware already authenticated it, so stacking them with this one is safe. Remember that Graphene runs `MIDDLEWARE` in reverse: the last entry runs first.
 
 #### PermissionsInterface
 

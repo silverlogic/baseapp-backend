@@ -47,11 +47,17 @@ class LogExceptionMiddleware(object):
         return response
 
 
+def is_context_user_authenticated(context: Any) -> bool:
+    """Whether an earlier middleware (or the session) already authenticated the request."""
+    user = getattr(context, "user", None)
+    return bool(user and user.is_authenticated)
+
+
 class TokenAuthentication(RestTokenAuthentication):
     authenticated = False
 
     def resolve(self, next, root, info, **kwargs) -> Any:
-        if not self.authenticated:
+        if not self.authenticated and not is_context_user_authenticated(info.context):
             auth = self.authenticate(info.context)
             if auth:
                 user = auth[0]
@@ -62,10 +68,16 @@ class TokenAuthentication(RestTokenAuthentication):
 
 
 class JWTAuthentication(RestJWTAuthentication):
+    """SimpleJWT GraphQL middleware.
+
+    A request another middleware already authenticated (for example with an allauth token,
+    which SimpleJWT would reject as invalid) is left as it is.
+    """
+
     authenticated = False
 
     def resolve(self, next, root, info, **kwargs) -> Any:
-        if not self.authenticated:
+        if not self.authenticated and not is_context_user_authenticated(info.context):
             auth = self.authenticate(info.context)
             if auth:
                 user = auth[0]

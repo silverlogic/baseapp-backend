@@ -1,4 +1,3 @@
-import warnings
 from typing import TYPE_CHECKING
 
 from rest_framework import status, viewsets
@@ -9,6 +8,7 @@ if TYPE_CHECKING:
 
 from baseapp_auth.emails import send_welcome_email
 
+from ..deprecation import warn_deprecated_endpoint
 from ..users.serializers import UserSerializer
 from .serializers import RegisterSerializer
 
@@ -22,10 +22,8 @@ class RegisterViewSet(viewsets.GenericViewSet):
     permission_classes = ()
 
     def create(self, request, *args, **kwargs) -> Response:
-        warnings.warn(
-            "The /v1/register endpoint is deprecated. Use /v1/_allauth/app/v1/auth/signup instead.",
-            DeprecationWarning,
-            stacklevel=2,
+        warn_deprecated_endpoint(
+            "The /v1/register endpoint is deprecated. Use /v1/_allauth/app/v1/auth/signup instead."
         )
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)

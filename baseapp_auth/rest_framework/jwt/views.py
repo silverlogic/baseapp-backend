@@ -1,5 +1,3 @@
-import warnings
-
 from django.utils.module_loading import import_string
 from django.utils.translation import gettext_lazy as _
 from rest_framework.response import Response
@@ -10,6 +8,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from baseapp_core.rest_framework.decorators import action
 
+from ..deprecation import warn_deprecated_endpoint
 from ..login.helpers import redirect_if_user_has_expired_password
 
 
@@ -32,20 +31,16 @@ class JWTAuthViewSet(TokenObtainPairView, TokenRefreshView, GenericViewSet):
     @action(detail=False, methods=["POST"])
     @redirect_if_user_has_expired_password
     def login(self, request, *args, **kwargs) -> Response:
-        warnings.warn(
+        warn_deprecated_endpoint(
             "The /v1/auth/jwt/login endpoint is deprecated. "
-            "Use /v1/_allauth/app/v1/auth/login instead.",
-            DeprecationWarning,
-            stacklevel=2,
+            "Use /v1/_allauth/app/v1/auth/login instead."
         )
         return super().post(request, *args, **kwargs)
 
     @action(detail=False, methods=["POST"])
     def refresh(self, request, *args, **kwargs) -> Response:
-        warnings.warn(
+        warn_deprecated_endpoint(
             "The /v1/auth/jwt/refresh endpoint is deprecated. "
-            "Use /v1/_allauth/app/v1/tokens/refresh instead.",
-            DeprecationWarning,
-            stacklevel=2,
+            "Use /v1/_allauth/app/v1/tokens/refresh instead."
         )
         return super(TokenRefreshView, self).post(request, *args, **kwargs)

@@ -95,9 +95,14 @@ MIDDLEWARE += [
 ]
 
 GRAPHENE["MIDDLEWARE"] = (
-    # Slotted: use get("GRAPHENE__MIDDLEWARE", "slot_name") for explicit order; if plugin disabled, [].
-    *plugin_registry.get("GRAPHENE__MIDDLEWARE", "baseapp_profiles"),
-) + GRAPHENE["MIDDLEWARE"]
+    (
+        # Slotted: use get("GRAPHENE__MIDDLEWARE", "slot_name") for explicit order; if plugin disabled, [].
+        *plugin_registry.get("GRAPHENE__MIDDLEWARE", "baseapp_profiles"),
+    )
+    + GRAPHENE["MIDDLEWARE"]
+    # Last entry runs first: allauth tokens, falling back to SimpleJWT (baseapp_auth.settings).
+    + (GRAPHQL_JWT_AUTHENTICATION_MIDDLEWARE,)
+)
 
 ROOT_URLCONF = "testproject.urls"
 
