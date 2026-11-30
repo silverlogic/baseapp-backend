@@ -23,6 +23,14 @@ def test_admin_auth_urls_redirect_to_allauth(django_client, admin_url, allauth_u
     assert "next=/admin/" in r["Location"]
 
 
+def test_admin_password_change_done_redirects_to_admin_index(django_client) -> None:
+    # Unanchored, ^admin/password_change/ also matched done/ and sent it back to the change form.
+    r = django_client.get("/admin/password_change/done/")
+
+    assert r.status_code in (301, 302)
+    assert r["Location"] == "/admin/"
+
+
 def test_allauth_login_page_renders(django_client) -> None:
     r = django_client.get("/accounts/login/")
 
