@@ -127,3 +127,23 @@ def test_reply_created_notification_skips_email_when_disabled(
     assert Notification.objects.filter(
         recipient=user, verb="COMMENTS.COMMENT_REPLY_CREATED"
     ).exists()
+
+
+def test_reply_created_notification_skips_a_deleted_parent_author(
+    outbox, django_capture_on_commit_callbacks
+) -> None:
+    """`Comment.user` is SET_NULL, so the parent of a reply can have no author to notify."""
+    author = UserFactory()
+    with override_settings(BASEAPP_COMMENTS_ENABLE_NOTIFICATIONS=False):
+        target = CommentFactory()
+        parent = CommentFactory(target=target, user=author)
+    author.delete()
+    parent.refresh_from_db()
+    assert parent.user is None
+
+    with override_settings(BASEAPP_COMMENTS_ENABLE_NOTIFICATIONS=True):
+        with django_capture_on_commit_callbacks(execute=True):
+            CommentFactory(target=target, user=UserFactory(), in_reply_to=parent)
+
+    assert len(outbox) == 0
+    assert not Notification.objects.filter(verb="COMMENTS.COMMENT_REPLY_CREATED").exists()

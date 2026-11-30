@@ -312,6 +312,23 @@ mutations.
 `NodeLogEvent.obj` does not check `view_target_comments` itself, so keeping the activity private is
 what keeps a private comment out of it.
 
+### Upgrading: private comments
+
+No migrations. Every new permission, hook and setting defaults to the previous behaviour, except:
+
+- `OnCommentChange.subscribe` is now `async` (its permission checks run through
+  `database_sync_to_async`). A project that subclasses `OnCommentChange` and calls
+  `super().subscribe(...)` must now `await` it, and make its own `subscribe` `async`.
+- Subscribing to `onCommentChange` without a `targetObjectId` now checks
+  `<app_label>.view_all_comments` (the permission `allComments` uses) instead of the misspelled
+  `baseapp_comments.view_all_comment`, and `publish` skips a comment the subscriber may not
+  `view_comment` (for example an update to a soft-deleted comment).
+- Replying to, or commenting on, a comment the user may not `view_comment` is refused, and
+  `reactionToggle` / `reportCreate` refuse a target that `node(id)` hides.
+- A project that overrode `view_target_comments` / `publish_comment_activity` for comment objs
+  (to walk replies up to their target) can drop that code: the backend now asks again with the
+  root target.
+
 ## How to Develop
 
 General development instructions can be found in the [main README](../README.md#how-to-develop).

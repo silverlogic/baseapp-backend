@@ -20,7 +20,11 @@ def _can_view_target_comments(recipient: User, comment: Comment) -> bool:
 def send_reply_created_notification(comment_pk) -> None:
     if service := shared_services.get("notifications"):
         comment = Comment.objects.get(pk=comment_pk)
-        if not _can_view_target_comments(comment.in_reply_to.user, comment):
+        recipient = comment.in_reply_to.user if comment.in_reply_to_id else None
+        if recipient is None:
+            # The parent's author was deleted (`Comment.user` is SET_NULL): nobody to notify.
+            return
+        if not _can_view_target_comments(recipient, comment):
             return
         sender = getattr(comment, "profile", None) or comment.user
         service.send_notification(
@@ -28,7 +32,7 @@ def send_reply_created_notification(comment_pk) -> None:
             send_push=True,
             send_email=getattr(settings, "BASEAPP_COMMENTS_NOTIFICATION_REPLY_EMAIL", True),
             sender=sender,
-            recipient=comment.in_reply_to.user,
+            recipient=recipient,
             verb="COMMENTS.COMMENT_REPLY_CREATED",
             action_object=comment,
             target=comment.in_reply_to,
