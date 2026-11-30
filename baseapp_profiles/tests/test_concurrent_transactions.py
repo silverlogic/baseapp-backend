@@ -26,7 +26,9 @@ MANAGER = ProfileUserRole.ProfileRoles.MANAGER
 HOLD_SECONDS = 1.0
 
 
-def run_overlapping(first: Callable[[threading.Event], object], second: Callable[[], object]):
+def run_overlapping(
+    first: Callable[[threading.Event], object], second: Callable[[], object]
+) -> tuple[object, object]:
     """
     Run `first` and `second` in their own threads (so on their own connections). `first`
     is handed an event to set once it holds its locks; `second` starts only then. Returns

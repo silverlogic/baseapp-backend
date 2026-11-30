@@ -25,6 +25,7 @@ from django.utils import timezone
 from easy_thumbnails.files import get_thumbnailer
 from PIL import Image
 from rest_framework import status
+from rest_framework.response import Response
 from storages.backends.s3boto3 import S3Boto3Storage
 
 from baseapp.files.checks import check_private_files_storage, private_storage_errors
@@ -154,7 +155,7 @@ def path_of(url: str) -> str:
     return f"{parsed.path}?{parsed.query}" if parsed.query else parsed.path
 
 
-def initiate(client: Client, size: int = len(CONTENT)):
+def initiate(client: Client, size: int = len(CONTENT)) -> Response:
     return client.post(
         "/v1/files/uploads",
         {
@@ -178,7 +179,7 @@ def upload_part(client: Client, initiated: Dict[str, Any]) -> str:
     return response.json()["etag"]
 
 
-def complete(client: Client, initiated: Dict[str, Any], etag: str, token: str | None):
+def complete(client: Client, initiated: Dict[str, Any], etag: str, token: str | None) -> Response:
     headers = {"HTTP_X_FILE_UPLOAD_TOKEN": token} if token else {}
     return client.post(
         f"/v1/files/uploads/{initiated['id']}/complete",

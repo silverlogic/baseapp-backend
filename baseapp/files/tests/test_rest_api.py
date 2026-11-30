@@ -1,3 +1,4 @@
+from collections.abc import Generator
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
@@ -9,6 +10,7 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework import status
 
+from baseapp.files.models import AbstractFile
 from baseapp_comments.tests.factories import CommentFactory
 from baseapp_core.models import DocumentId
 from baseapp_core.tests.fixtures import Client
@@ -18,7 +20,7 @@ User = get_user_model()
 
 
 @pytest.fixture
-def mock_s3_handler():
+def mock_s3_handler() -> Generator[MagicMock, None, None]:
     """Mock S3 upload handler to avoid actual S3 calls."""
     with patch("baseapp.files.services.upload_service.get_upload_handler") as mock_get_handler:
         mock_handler = MagicMock()
@@ -41,7 +43,7 @@ def mock_s3_handler():
 class TestFileUploadInitiation:
     """Tests for POST /v1/files/uploads/ (initiate upload)."""
 
-    def test_initiate_upload_success(self, user_client, mock_s3_handler):
+    def test_initiate_upload_success(self, user_client, mock_s3_handler) -> None:
         """Test successful upload initiation."""
         response = user_client.post(
             "/v1/files/uploads",
@@ -81,7 +83,7 @@ class TestFileUploadInitiation:
 
     def test_initiate_upload_records_current_profile(
         self, user_client: Client, mock_s3_handler: MagicMock
-    ):
+    ) -> None:
         """The profile selected with the Current-Profile header is recorded as the creator."""
         from baseapp_profiles.tests.factories import ProfileFactory
 
@@ -104,7 +106,7 @@ class TestFileUploadInitiation:
         file_obj = File.get_by_public_id(response.json()["id"])
         assert file_obj.profile == profile
 
-    def test_initiate_upload_with_parent(self, user_client, mock_s3_handler):
+    def test_initiate_upload_with_parent(self, user_client, mock_s3_handler) -> None:
         """Test upload initiation with a files-enabled parent object."""
         comment = CommentFactory(user=user_client.user)
         comment_ct = ContentType.objects.get_for_model(comment)
@@ -159,7 +161,9 @@ class TestFileUploadInitiation:
         assert not File.objects.exists()
         mock_s3_handler.initiate_upload.assert_not_called()
 
-    def test_initiate_upload_rejects_non_fileable_parent(self, user_client, mock_s3_handler):
+    def test_initiate_upload_rejects_non_fileable_parent(
+        self, user_client, mock_s3_handler
+    ) -> None:
         """A parent that does not support files (not a FileableModel) is rejected,
         mirroring the fileAttachToTarget mutation."""
         user_ct = ContentType.objects.get_for_model(User)
@@ -183,7 +187,7 @@ class TestFileUploadInitiation:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
-    def test_initiate_upload_requires_authentication(self, client):
+    def test_initiate_upload_requires_authentication(self, client) -> None:
         """Test that upload initiation requires authentication."""
         response = client.post(
             "/v1/files/uploads",
@@ -199,7 +203,7 @@ class TestFileUploadInitiation:
 
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
-    def test_initiate_upload_invalid_part_size(self, user_client, mock_s3_handler):
+    def test_initiate_upload_invalid_part_size(self, user_client, mock_s3_handler) -> None:
         """Test validation for part size (must be at least 5MB for multipart)."""
         response = user_client.post(
             "/v1/files/uploads",
@@ -215,7 +219,7 @@ class TestFileUploadInitiation:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
-    def test_initiate_upload_file_size_mismatch(self, user_client, mock_s3_handler):
+    def test_initiate_upload_file_size_mismatch(self, user_client, mock_s3_handler) -> None:
         """Test validation for file size matching parts."""
         response = user_client.post(
             "/v1/files/uploads",
@@ -342,7 +346,7 @@ class TestFileUploadInitiation:
         assert File.get_by_public_id(response.json()["id"]).file_content_type == "text/csv"
         assert mock_s3_handler.initiate_upload.call_args.args[0].file_content_type == "text/csv"
 
-    def test_initiate_upload_too_many_parts(self, user_client, mock_s3_handler):
+    def test_initiate_upload_too_many_parts(self, user_client, mock_s3_handler) -> None:
         """Test validation for maximum parts (10,000)."""
         response = user_client.post(
             "/v1/files/uploads",
@@ -358,7 +362,7 @@ class TestFileUploadInitiation:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
-    def test_initiate_upload_invalid_parent_id(self, user_client, mock_s3_handler):
+    def test_initiate_upload_invalid_parent_id(self, user_client, mock_s3_handler) -> None:
         """Test that invalid parent_id returns error."""
         import uuid
 
@@ -383,7 +387,7 @@ class TestFileUploadCompletion:
     """Tests for POST /v1/files/uploads/{id}/complete."""
 
     @pytest.fixture
-    def pending_upload(self, user_client):
+    def pending_upload(self, user_client) -> AbstractFile:
         """Create a pending upload for testing."""
         return File.objects.create(
             file_name="test.mp4",
@@ -425,7 +429,7 @@ class TestFileUploadCompletion:
         assert pending_upload.upload_status != File.UploadStatus.COMPLETED
         assert not pending_upload.file
 
-    def test_complete_upload_success(self, user_client, pending_upload, mock_s3_handler):
+    def test_complete_upload_success(self, user_client, pending_upload, mock_s3_handler) -> None:
         """Test successful upload completion."""
         response = user_client.post(
             f"/v1/files/uploads/{pending_upload.public_id}/complete",
@@ -457,7 +461,7 @@ class TestFileUploadCompletion:
 
     def test_complete_upload_wrong_number_of_parts(
         self, user_client, pending_upload, mock_s3_handler
-    ):
+    ) -> None:
         """Test validation for incorrect number of parts."""
         response = user_client.post(
             f"/v1/files/uploads/{pending_upload.public_id}/complete",
@@ -477,7 +481,7 @@ class TestFileUploadCompletion:
 
     def test_complete_upload_missing_part_number(
         self, user_client, pending_upload, mock_s3_handler
-    ):
+    ) -> None:
         """Test validation for missing part numbers."""
         response = user_client.post(
             f"/v1/files/uploads/{pending_upload.public_id}/complete",
@@ -493,7 +497,9 @@ class TestFileUploadCompletion:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "Invalid or incomplete upload parts" in str(response.json())
 
-    def test_complete_upload_requires_ownership(self, client, pending_upload, mock_s3_handler):
+    def test_complete_upload_requires_ownership(
+        self, client, pending_upload, mock_s3_handler
+    ) -> None:
         """Test that only the file owner can complete upload."""
         other_user = User.objects.create_user(email="other@example.com", password="pass123")
         client.force_authenticate(user=other_user)
@@ -511,7 +517,7 @@ class TestFileUploadCompletion:
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
 
-    def test_complete_upload_invalid_status(self, user_client, mock_s3_handler):
+    def test_complete_upload_invalid_status(self, user_client, mock_s3_handler) -> None:
         """Test that completed uploads cannot be completed again."""
         completed_file = File.objects.create(
             file_name="test.mp4",
@@ -535,7 +541,7 @@ class TestFileUploadCompletion:
 
     def test_complete_upload_invalid_part_structure(
         self, user_client, pending_upload, mock_s3_handler
-    ):
+    ) -> None:
         """Test validation for part structure."""
         response = user_client.post(
             f"/v1/files/uploads/{pending_upload.public_id}/complete",
@@ -556,7 +562,7 @@ class TestFileUploadAbort:
     """Tests for DELETE /v1/files/uploads/{id}."""
 
     @pytest.fixture
-    def uploading_file(self, user_client):
+    def uploading_file(self, user_client) -> AbstractFile:
         """Create an uploading file for testing."""
         return File.objects.create(
             file_name="test.mp4",
@@ -568,7 +574,7 @@ class TestFileUploadAbort:
             created_by=user_client.user,
         )
 
-    def test_abort_upload_success(self, user_client, uploading_file, mock_s3_handler):
+    def test_abort_upload_success(self, user_client, uploading_file, mock_s3_handler) -> None:
         """Test successful upload abort."""
         response = user_client.delete(f"/v1/files/uploads/{uploading_file.public_id}")
 
@@ -582,7 +588,7 @@ class TestFileUploadAbort:
         # Verify S3 handler was called
         mock_s3_handler.abort_upload.assert_called_once_with(uploading_file, "test-upload-id")
 
-    def test_abort_upload_requires_ownership(self, client, uploading_file, mock_s3_handler):
+    def test_abort_upload_requires_ownership(self, client, uploading_file, mock_s3_handler) -> None:
         """Test that only file owner can abort upload."""
         other_user = User.objects.create_user(email="other@example.com", password="pass123")
         client.force_authenticate(user=other_user)
@@ -616,7 +622,7 @@ class TestFileUploadAbort:
         assert file_obj.upload_status == upload_status
         mock_s3_handler.abort_upload.assert_not_called()
 
-    def test_abort_upload_without_upload_id(self, user_client, mock_s3_handler):
+    def test_abort_upload_without_upload_id(self, user_client, mock_s3_handler) -> None:
         """Test aborting upload without upload_id still marks as aborted."""
         file_obj = File.objects.create(
             file_name="test.mp4",
@@ -641,7 +647,7 @@ class TestFileCRUD:
     """Tests for file CRUD endpoints."""
 
     @pytest.fixture
-    def completed_file(self, user_client):
+    def completed_file(self, user_client) -> AbstractFile:
         """Create a completed file for testing."""
         return File.objects.create(
             file_name="test.mp4",
@@ -651,7 +657,7 @@ class TestFileCRUD:
             created_by=user_client.user,
         )
 
-    def test_list_files(self, user_client, completed_file):
+    def test_list_files(self, user_client, completed_file) -> None:
         """Test listing files."""
         response = user_client.get("/v1/files")
 
@@ -662,7 +668,7 @@ class TestFileCRUD:
         assert len(data["results"]) == 1
         assert str(data["results"][0]["id"]) == str(completed_file.public_id)
 
-    def test_list_files_filter_by_status(self, user_client):
+    def test_list_files_filter_by_status(self, user_client) -> None:
         """Test filtering files by status."""
         File.objects.create(
             file_name="completed.mp4",
@@ -688,7 +694,7 @@ class TestFileCRUD:
         assert len(response.json()["results"]) == 1
         assert response.json()["results"][0]["upload_status"] == File.UploadStatus.UPLOADING
 
-    def test_list_files_only_own_files(self, user_client):
+    def test_list_files_only_own_files(self, user_client) -> None:
         """Test that users only see their own files."""
         other_user = User.objects.create_user(email="other@example.com", password="pass123")
 
@@ -706,7 +712,7 @@ class TestFileCRUD:
         assert response.status_code == status.HTTP_200_OK
         assert len(response.json()["results"]) == 0
 
-    def test_retrieve_file(self, user_client, completed_file):
+    def test_retrieve_file(self, user_client, completed_file) -> None:
         """Test retrieving a single file."""
         response = user_client.get(f"/v1/files/{completed_file.public_id}")
 
@@ -717,7 +723,7 @@ class TestFileCRUD:
         assert data["file_name"] == "test.mp4"
         assert data["upload_status"] == File.UploadStatus.COMPLETED
 
-    def test_update_file_metadata(self, user_client, completed_file):
+    def test_update_file_metadata(self, user_client, completed_file) -> None:
         """Test updating file metadata."""
         response = user_client.patch(
             f"/v1/files/{completed_file.public_id}",
@@ -747,7 +753,7 @@ class TestFileCRUD:
         assert completed_file.file_content_type == "video/mp4"
         assert completed_file.name == "Renamed"
 
-    def test_delete_file(self, user_client, completed_file):
+    def test_delete_file(self, user_client, completed_file) -> None:
         """Test deleting a file."""
         response = user_client.delete(f"/v1/files/{completed_file.public_id}")
 
@@ -760,7 +766,7 @@ class TestSetParent:
     """Tests for POST /v1/files/{id}/set-parent."""
 
     @pytest.fixture
-    def standalone_file(self, user_client):
+    def standalone_file(self, user_client) -> AbstractFile:
         """Create a standalone file without parent."""
         return File.objects.create(
             file_name="test.mp4",
@@ -770,7 +776,7 @@ class TestSetParent:
             created_by=user_client.user,
         )
 
-    def test_set_parent_success(self, user_client, standalone_file):
+    def test_set_parent_success(self, user_client, standalone_file) -> None:
         """Test setting a files-enabled parent on a standalone file."""
         comment = CommentFactory(user=user_client.user)
         comment_ct = ContentType.objects.get_for_model(comment)
@@ -795,7 +801,7 @@ class TestSetParent:
         assert standalone_file.parent.content_type_id == comment_ct.id
         assert standalone_file.parent.object_id == comment.id
 
-    def test_set_parent_rejects_non_fileable_target(self, user_client, standalone_file):
+    def test_set_parent_rejects_non_fileable_target(self, user_client, standalone_file) -> None:
         """set-parent enforces the same target authorization as the mutation."""
         user_ct = ContentType.objects.get_for_model(User)
         document_id, _ = DocumentId.objects.get_or_create(
@@ -813,7 +819,7 @@ class TestSetParent:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
-    def test_set_parent_invalid_parent_id(self, user_client, standalone_file):
+    def test_set_parent_invalid_parent_id(self, user_client, standalone_file) -> None:
         """Test setting invalid parent_id."""
         import uuid
 
@@ -827,7 +833,7 @@ class TestSetParent:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
-    def test_set_parent_requires_ownership(self, client, standalone_file):
+    def test_set_parent_requires_ownership(self, client, standalone_file) -> None:
         """Test that only file owner can set parent."""
         other_user = User.objects.create_user(email="other@example.com", password="pass123")
         client.force_authenticate(user=other_user)

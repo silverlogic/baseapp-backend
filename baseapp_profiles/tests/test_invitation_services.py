@@ -673,7 +673,7 @@ class TestConcurrentResponses:
     """A cancel that lands between loading an invitation and answering it must win."""
 
     @pytest.fixture
-    def cancel_midway(self, monkeypatch):
+    def cancel_midway(self, monkeypatch) -> None:
         """Cancel the invitation (through its own copy) right after the first identity check."""
         bind_user = service._bind_user
         state = {"done": False}

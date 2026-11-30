@@ -74,7 +74,7 @@ async def test_objects_without_a_node_type_resolve_to_null_over_websocket(
     )
     await client.assert_no_messages()
 
-    def create_notification():
+    def create_notification() -> tuple[str, str]:
         group = Group.objects.create(name="no node type")
         notification = NotificationFactory(
             recipient=django_user_client.user, target=group, action_object=group

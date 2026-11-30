@@ -35,7 +35,7 @@ class ThumbnailObjectType(graphene.ObjectType):
         interfaces = (FileInterface,)
 
 
-def get_file_object_type():
+def get_file_object_type() -> type[graphene.ObjectType]:
     if apps.is_installed("baseapp.files"):
         import swapper
 
