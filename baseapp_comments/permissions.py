@@ -154,9 +154,9 @@ class CommentsPermissionsBackend(BaseBackend):
         if isinstance(obj, Comment):
             if not self.can_restrict_target_comments():
                 return True
-            # The comments of a comment (its replies) belong to the root target. Ask again
-            # with it, so every backend, including a project's subclass, only ever sees
-            # non-comment targets for these permissions.
+            # The comments of a comment (its replies) belong to the root target. This backend
+            # asks again with it, so every backend, including a project's subclass, gets a
+            # non-comment target to decide on.
             root = get_root_target(obj)
             if root is None:
                 # An unresolvable chain (orphaned, looped, too deep) fails closed, like a
@@ -164,6 +164,10 @@ class CommentsPermissionsBackend(BaseBackend):
                 if perm == f"{app_label}.view_target_comments":
                     return user_obj.has_perm(f"{app_label}.view_all_comments")
                 return False
+            if perm == f"{app_label}.publish_comment_activity":
+                # Not `user_obj.has_perm`: its superuser shortcut would publish a superuser's
+                # comment on a comment whose root target is private.
+                return is_comment_activity_public(user_obj, root)
             return user_obj.has_perm(perm, root)
 
         if perm == f"{app_label}.view_target_comments":

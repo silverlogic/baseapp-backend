@@ -314,10 +314,10 @@ activity as public, so anyone can list it in `activityLogs`: the entry, the chan
 comment and the comment itself through `NodeLogEvent.obj`. They log it as public only when
 `baseapp_comments.publish_comment_activity` is granted on the comment's target, which the default
 backend denies wherever `is_comments_private` is `True`. It is asked of the backends directly,
-without Django's superuser shortcut, so a superuser's note on a private target stays private too,
-and only after the mutation's own permission checks pass. A request that changes a private comment
-keeps its whole activity entry private (see `set_private_activity` in `baseapp.activity_log`), even
-if it also runs public mutations.
+without Django's superuser shortcut, so a superuser's note on a private target, or on a comment
+under one, stays private too, and only after the mutation's own permission checks pass. A request
+that changes a private comment keeps its whole activity entry private (see `set_private_activity` in
+`baseapp.activity_log`), even if it also runs public mutations.
 
 `NodeLogEvent.obj` does not check `view_target_comments` itself, so keeping the activity private is
 what keeps a private comment out of it.

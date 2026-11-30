@@ -264,19 +264,29 @@ def test_a_public_target_shows_the_comment_body_in_activity_logs(
     assert "public note" in str(content)
 
 
+@pytest.mark.parametrize("on_a_nested_reply", [False, True])
 def test_a_superusers_note_on_a_private_target_stays_out_of_activity_logs(
-    private_pages, django_user_client, graphql_user_client, graphql_client
+    private_pages, django_user_client, graphql_user_client, graphql_client, on_a_nested_reply
 ) -> None:
-    """Django's `has_perm` grants a superuser everything; publishing must not go through it."""
+    """Django's `has_perm` grants a superuser everything; publishing must not go through it,
+    neither for the target itself nor for the root target of a comment on a comment.
+    """
     django_user_client.user.is_superuser = True
     django_user_client.user.save()
+    target = PageFactory()
+    if on_a_nested_reply:
+        target = CommentFactory(target=CommentFactory(target=target))
 
     created = graphql_user_client(
         COMMENT_CREATE_GRAPHQL,
-        variables={"input": {"targetObjectId": PageFactory().relay_id, "body": "staff note"}},
+        variables={"input": {"targetObjectId": target.relay_id, "body": "staff note"}},
     ).json()
 
     assert "errors" not in created, created
+    assert Comment.objects.filter(body="staff note").exists()
     assert _public_verbs() == []
     content = graphql_client(ACTIVITY_LOGS_WITH_EVENTS_GRAPHQL).json()
+    assert "errors" not in content, content
+    # No log entry, so neither the diff nor NodeLogEvent.obj can carry the body.
     assert content["data"]["activityLogs"]["edges"] == []
+    assert "staff note" not in str(content)

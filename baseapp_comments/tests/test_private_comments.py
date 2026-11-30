@@ -5,7 +5,11 @@ import swapper
 from django.contrib.auth.models import Permission
 
 from baseapp.content_feed.tests.factories import ContentPostFactory
-from baseapp_comments.permissions import CommentsPermissionsBackend, get_root_target
+from baseapp_comments.permissions import (
+    CommentsPermissionsBackend,
+    get_root_target,
+    is_comment_activity_public,
+)
 from baseapp_core.models import DocumentId
 from baseapp_core.plugins import shared_services
 from baseapp_core.tests.factories import UserFactory
@@ -131,6 +135,20 @@ def test_default_permissions_derive_from_is_comments_private(private_pages) -> N
     for target in [post, nested_on_post]:
         assert user.has_perm(f"{app_label}.view_target_comments", target)
         assert user.has_perm(f"{app_label}.publish_comment_activity", target)
+
+
+def test_a_superuser_never_publishes_comment_activity_under_a_private_target(
+    private_pages,
+) -> None:
+    """Django's superuser shortcut must not apply on the root target of a comment either."""
+    superuser = UserFactory(is_superuser=True)
+    page = PageFactory()
+    post = ContentPostFactory()
+
+    for target in [page, CommentFactory(target=CommentFactory(target=page))]:
+        assert not is_comment_activity_public(superuser, target)
+    for target in [post, CommentFactory(target=CommentFactory(target=post))]:
+        assert is_comment_activity_public(superuser, target)
 
 
 def test_is_comments_private_is_false_by_default() -> None:
