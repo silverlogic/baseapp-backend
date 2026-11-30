@@ -6,6 +6,7 @@ from django.utils import timezone
 from freezegun import freeze_time
 
 from baseapp_blocks.tests.factories import BlockFactory
+from baseapp_chats.models import AbstractBaseChatRoom
 from baseapp_core.graphql.testing.fixtures import graphql_query
 from baseapp_core.tests.factories import UserFactory
 from baseapp_profiles.tests.factories import ProfileFactory
@@ -1337,7 +1338,7 @@ MANAGEABLE_ROOMS_GRAPHQL = """
 """
 
 
-def _make_room(profile, role, is_group=True, title=None, members=()):
+def _make_room(profile, role, is_group=True, title=None, members=()) -> AbstractBaseChatRoom:
     room = ChatRoomFactory(is_group=is_group, title=title)
     ChatRoomParticipantFactory(room=room, profile=profile, role=role)
     for member in members:
@@ -1351,7 +1352,9 @@ def _make_room(profile, role, is_group=True, title=None, members=()):
     return room
 
 
-def test_manageable_filter_returns_only_admin_group_rooms(django_user_client, graphql_user_client):
+def test_manageable_filter_returns_only_admin_group_rooms(
+    django_user_client, graphql_user_client
+) -> None:
     my_profile = django_user_client.user.profile
     contact = ProfileFactory()
     roles = ChatRoomParticipant.ChatRoomParticipantRoles
@@ -1380,7 +1383,7 @@ def test_manageable_filter_returns_only_admin_group_rooms(django_user_client, gr
     assert edges[0]["node"]["isParticipant"] is False
 
 
-def test_manageable_filter_combined_with_q(django_user_client, graphql_user_client):
+def test_manageable_filter_combined_with_q(django_user_client, graphql_user_client) -> None:
     my_profile = django_user_client.user.profile
     contact = ProfileFactory()
     roles = ChatRoomParticipant.ChatRoomParticipantRoles
@@ -1402,7 +1405,7 @@ def test_manageable_filter_combined_with_q(django_user_client, graphql_user_clie
     assert edges[0]["node"]["id"] == matching.relay_id
 
 
-def test_manageable_false_returns_all_member_rooms(django_user_client, graphql_user_client):
+def test_manageable_false_returns_all_member_rooms(django_user_client, graphql_user_client) -> None:
     my_profile = django_user_client.user.profile
     contact = ProfileFactory()
     roles = ChatRoomParticipant.ChatRoomParticipantRoles
@@ -1424,7 +1427,7 @@ def test_manageable_false_returns_all_member_rooms(django_user_client, graphql_u
 
 def test_is_participant_true_for_member_false_for_non_member(
     django_user_client, graphql_user_client
-):
+) -> None:
     my_profile = django_user_client.user.profile
     contact = ProfileFactory()
     roles = ChatRoomParticipant.ChatRoomParticipantRoles
@@ -1450,7 +1453,7 @@ def test_is_participant_true_for_member_false_for_non_member(
 
 def test_is_participant_with_invalid_profile_id_returns_null(
     django_user_client, graphql_user_client
-):
+) -> None:
     my_profile = django_user_client.user.profile
     roles = ChatRoomParticipant.ChatRoomParticipantRoles
     _make_room(my_profile, roles.ADMIN, title="group", members=[ProfileFactory()])

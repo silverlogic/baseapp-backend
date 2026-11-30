@@ -8,7 +8,7 @@ from baseapp_core.graphql import get_pk_from_relay_id
 from ..utils import set_files_parent
 
 
-def attach_files_from_relay_ids(parent, file_ids, user):
+def attach_files_from_relay_ids(parent, file_ids, user) -> None:
     if file_ids in (None, []):
         return
 

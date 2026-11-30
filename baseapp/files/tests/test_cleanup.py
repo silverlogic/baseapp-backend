@@ -54,7 +54,7 @@ def create_file(
 class TestCleanupExpiredUploads:
     """Tests for the cleanup_expired_uploads celery task."""
 
-    def test_aborts_expired_pending_and_uploading(self, user, mock_handler):
+    def test_aborts_expired_pending_and_uploading(self, user, mock_handler) -> None:
         """Expired PENDING and UPLOADING uploads are aborted on storage and in the DB."""
         pending = create_file(user, File.UploadStatus.PENDING, expires_delta=timedelta(hours=-1))
         uploading = create_file(
@@ -71,7 +71,7 @@ class TestCleanupExpiredUploads:
             assert file_obj.upload_status == File.UploadStatus.ABORTED
             assert file_obj.upload_id == ""
 
-    def test_leaves_non_expired_uploads_alone(self, user, mock_handler):
+    def test_leaves_non_expired_uploads_alone(self, user, mock_handler) -> None:
         """Uploads that have not expired yet are untouched."""
         file_obj = create_file(user, File.UploadStatus.UPLOADING, expires_delta=timedelta(hours=1))
 
@@ -84,7 +84,7 @@ class TestCleanupExpiredUploads:
         assert file_obj.upload_status == File.UploadStatus.UPLOADING
         assert file_obj.upload_id == "upload-id-123"
 
-    def test_leaves_completed_files_alone(self, user, mock_handler):
+    def test_leaves_completed_files_alone(self, user, mock_handler) -> None:
         """COMPLETED files are never aborted, even with a past expiration date."""
         file_obj = create_file(
             user, File.UploadStatus.COMPLETED, expires_delta=timedelta(hours=-1), upload_id=""
@@ -98,7 +98,7 @@ class TestCleanupExpiredUploads:
         file_obj.refresh_from_db()
         assert file_obj.upload_status == File.UploadStatus.COMPLETED
 
-    def test_skips_storage_abort_without_upload_id(self, user, mock_handler):
+    def test_skips_storage_abort_without_upload_id(self, user, mock_handler) -> None:
         """Expired uploads without an upload_id are aborted in the DB only."""
         file_obj = create_file(
             user, File.UploadStatus.PENDING, expires_delta=timedelta(hours=-1), upload_id=""
@@ -112,14 +112,14 @@ class TestCleanupExpiredUploads:
         file_obj.refresh_from_db()
         assert file_obj.upload_status == File.UploadStatus.ABORTED
 
-    def test_continues_past_handler_exception(self, user, mock_handler):
+    def test_continues_past_handler_exception(self, user, mock_handler) -> None:
         """A storage failure on one file doesn't stop cleanup of the others."""
         failing = create_file(user, File.UploadStatus.UPLOADING, expires_delta=timedelta(hours=-1))
         succeeding = create_file(
             user, File.UploadStatus.UPLOADING, expires_delta=timedelta(hours=-1)
         )
 
-        def abort_upload(file_obj, upload_id):
+        def abort_upload(file_obj, upload_id) -> None:
             if file_obj.pk == failing.pk:
                 raise Exception("S3 is down")
 
@@ -144,7 +144,7 @@ class TestCleanupFailedUploads:
         """Backdate the modified timestamp bypassing auto_now."""
         File.objects.filter(pk=file_obj.pk).update(modified=timezone.now() - timedelta(days=days))
 
-    def test_deletes_old_failed_and_aborted(self, user):
+    def test_deletes_old_failed_and_aborted(self, user) -> None:
         """FAILED/ABORTED files older than the cutoff are deleted."""
         failed = create_file(user, File.UploadStatus.FAILED, upload_id="")
         aborted = create_file(user, File.UploadStatus.ABORTED, upload_id="")
@@ -156,7 +156,7 @@ class TestCleanupFailedUploads:
         assert result == "Deleted 2 old failed/aborted uploads"
         assert not File.objects.filter(pk__in=[failed.pk, aborted.pk]).exists()
 
-    def test_keeps_recent_failed_uploads(self, user):
+    def test_keeps_recent_failed_uploads(self, user) -> None:
         """FAILED/ABORTED files newer than the cutoff are kept."""
         failed = create_file(user, File.UploadStatus.FAILED, upload_id="")
         aborted = create_file(user, File.UploadStatus.ABORTED, upload_id="")
@@ -167,7 +167,7 @@ class TestCleanupFailedUploads:
         assert result == "Deleted 0 old failed/aborted uploads"
         assert File.objects.filter(pk__in=[failed.pk, aborted.pk]).count() == 2
 
-    def test_keeps_old_files_in_other_statuses(self, user):
+    def test_keeps_old_files_in_other_statuses(self, user) -> None:
         """Old COMPLETED/PENDING/UPLOADING files are never deleted."""
         completed = create_file(user, File.UploadStatus.COMPLETED, upload_id="")
         pending = create_file(user, File.UploadStatus.PENDING)
@@ -180,7 +180,7 @@ class TestCleanupFailedUploads:
         assert result == "Deleted 0 old failed/aborted uploads"
         assert File.objects.count() == 3
 
-    def test_respects_custom_cutoff(self, user):
+    def test_respects_custom_cutoff(self, user) -> None:
         """The days_old argument moves the deletion cutoff."""
         failed = create_file(user, File.UploadStatus.FAILED, upload_id="")
         self._age_file(failed, days=2)

@@ -88,7 +88,9 @@ def statuses(content: dict) -> list[tuple[str, str | None]]:
     return sorted((edge["node"]["status"], edge["node"]["invitedEmail"]) for edge in edges)
 
 
-def test_members_see_invitations_by_default(profile, manager, django_client, graphql_client):
+def test_members_see_invitations_by_default(
+    profile, manager, django_client, graphql_client
+) -> None:
     django_client.force_login(manager.user)
 
     content = graphql_client(MEMBERS, variables={"id": profile.relay_id}).json()

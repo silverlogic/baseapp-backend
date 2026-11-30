@@ -1,5 +1,7 @@
 """Where files are stored: the model's upload folder, fixed for an upload when it starts."""
 
+from collections.abc import Generator
+from pathlib import Path
 from typing import Any, Dict
 from unittest.mock import MagicMock, patch
 from urllib.parse import urlparse
@@ -21,7 +23,7 @@ PART_DATA = b"hello world"
 
 
 @pytest.fixture
-def media_root(tmp_path):
+def media_root(tmp_path) -> Generator[Path, None, None]:
     with override_settings(MEDIA_ROOT=str(tmp_path)):
         yield tmp_path
 
@@ -56,7 +58,9 @@ def complete(client, user_client, initiated: Dict[str, Any]) -> None:
 
 
 class TestUploadFolder:
-    def test_uploads_are_stored_in_the_default_folder(self, client, user_client, media_root):
+    def test_uploads_are_stored_in_the_default_folder(
+        self, client, user_client, media_root
+    ) -> None:
         initiated = initiate(user_client)
         file_obj = File.get_by_public_id(initiated["id"])
 
@@ -70,7 +74,7 @@ class TestUploadFolder:
 
     def test_uploads_are_stored_in_the_folder_the_model_names(
         self, client, user_client, media_root
-    ):
+    ) -> None:
         with patch.object(File, "get_upload_folder", return_value="tenants/7/"):
             initiated = initiate(user_client)
 
@@ -82,7 +86,7 @@ class TestUploadFolder:
 
     def test_an_upload_keeps_its_name_when_the_folder_changes_meanwhile(
         self, client, user_client, media_root
-    ):
+    ) -> None:
         with patch.object(File, "get_upload_folder", return_value="tenants/7"):
             initiated = initiate(user_client)
 
@@ -92,7 +96,7 @@ class TestUploadFolder:
         file_obj = File.get_by_public_id(initiated["id"])
         assert file_obj.file.name.startswith("tenants/7/")
 
-    def test_the_stored_name_keeps_only_the_extension(self, user_client, media_root):
+    def test_the_stored_name_keeps_only_the_extension(self, user_client, media_root) -> None:
         initiated = initiate(user_client, file_name="Maria Lopez review.MP4")
 
         name = File.get_by_public_id(initiated["id"]).upload_storage_name
@@ -100,7 +104,9 @@ class TestUploadFolder:
         assert "Maria" not in name
         assert name.endswith(".MP4")
 
-    def test_an_upload_whose_folder_is_rejected_records_nothing(self, user_client, media_root):
+    def test_an_upload_whose_folder_is_rejected_records_nothing(
+        self, user_client, media_root
+    ) -> None:
         with patch.object(File, "get_upload_folder", return_value="../escape"):
             response = user_client.post(
                 "/v1/files/uploads",
@@ -119,7 +125,7 @@ class TestUploadFolder:
 
     def test_an_upload_whose_name_would_be_too_long_never_reaches_the_storage(
         self, user_client, media_root
-    ):
+    ) -> None:
         with (
             patch.object(File, "get_upload_folder", return_value="t/" + "x" * 480),
             patch(
@@ -142,13 +148,13 @@ class TestUploadFolder:
         initiate_upload.assert_not_called()
         assert not File.objects.exists()
 
-    def test_a_file_saved_directly_keeps_its_name_on_the_file(self, media_root):
+    def test_a_file_saved_directly_keeps_its_name_on_the_file(self, media_root) -> None:
         file_obj = File.objects.create(file=ContentFile(PART_DATA, name="transcript.txt"))
 
         assert file_obj.file.name.startswith("files/")
         assert file_obj.upload_storage_name == ""
 
-    def test_a_file_saved_directly_lands_in_the_upload_folder(self, media_root):
+    def test_a_file_saved_directly_lands_in_the_upload_folder(self, media_root) -> None:
         with patch.object(File, "get_upload_folder", return_value="tenants/7"):
             file_obj = File.objects.create(file=ContentFile(PART_DATA, name="transcript.txt"))
 

@@ -6,7 +6,9 @@ returns presigned URLs containing signed tokens, and the token-authenticated
 PUT endpoint stores the part data.
 """
 
+from collections.abc import Generator
 from datetime import timedelta
+from pathlib import Path
 from typing import Any, Dict
 from urllib.parse import urlparse
 
@@ -16,6 +18,7 @@ from django.test import override_settings
 from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import status
+from rest_framework.response import Response
 
 from baseapp.files.tokens import PresignedUploadToken
 
@@ -27,7 +30,7 @@ PART_DATA = b"hello world"
 
 
 @pytest.fixture
-def temp_media_root(tmp_path):
+def temp_media_root(tmp_path) -> Generator[Path, None, None]:
     """Use a temporary directory for media root.
 
     override_settings (not patch.object) so default_storage drops its cached location.
@@ -60,7 +63,7 @@ def presigned_path(presigned_url: Dict[str, Any]) -> str:
     return f"{parsed.path}?{parsed.query}"
 
 
-def put_part(client, path: str, data: bytes = PART_DATA):
+def put_part(client, path: str, data: bytes = PART_DATA) -> Response:
     """PUT raw binary data to a presigned upload-part path."""
     return client.put(path, data=data, content_type="application/octet-stream")
 
@@ -68,7 +71,7 @@ def put_part(client, path: str, data: bytes = PART_DATA):
 class TestPresignedUploadPart:
     """Tests for PUT /v1/files/presigned-uploads/{id}/upload-part/{part}?token=..."""
 
-    def test_upload_part_success(self, client, temp_media_root, initiated_upload):
+    def test_upload_part_success(self, client, temp_media_root, initiated_upload) -> None:
         """A valid token uploads the part and returns the etag in body and header."""
         path = presigned_path(initiated_upload["presigned_urls"][0])
 
@@ -83,7 +86,7 @@ class TestPresignedUploadPart:
         part_file = temp_media_root / "temp_uploads" / initiated_upload["upload_id"] / "part_1"
         assert part_file.read_bytes() == PART_DATA
 
-    def test_full_upload_flow(self, client, user_client, temp_media_root, initiated_upload):
+    def test_full_upload_flow(self, client, user_client, temp_media_root, initiated_upload) -> None:
         """Upload a part via presigned URL, then complete the upload."""
         path = presigned_path(initiated_upload["presigned_urls"][0])
         etag = put_part(client, path).json()["etag"]
@@ -121,7 +124,7 @@ class TestPresignedUploadPart:
         assert not file_obj.file
         assert not list((temp_media_root / "files").rglob("*"))
 
-    def test_missing_token(self, client, initiated_upload):
+    def test_missing_token(self, client, initiated_upload) -> None:
         """A request without a token is rejected."""
         path = presigned_path(initiated_upload["presigned_urls"][0]).split("?")[0]
 
@@ -130,7 +133,7 @@ class TestPresignedUploadPart:
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
         assert "Missing token" in response.json()["error"]
 
-    def test_tampered_token(self, client, initiated_upload):
+    def test_tampered_token(self, client, initiated_upload) -> None:
         """A token with an invalid signature is rejected."""
         path = presigned_path(initiated_upload["presigned_urls"][0])
 
@@ -139,7 +142,7 @@ class TestPresignedUploadPart:
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
         assert "Invalid token signature" in response.json()["error"]
 
-    def test_token_for_wrong_part(self, client, initiated_upload):
+    def test_token_for_wrong_part(self, client, initiated_upload) -> None:
         """A valid token cannot be reused for a different part number."""
         parsed = urlparse(initiated_upload["presigned_urls"][0]["url"])
         wrong_part_path = parsed.path.replace("/upload-part/1", "/upload-part/2")
@@ -149,7 +152,7 @@ class TestPresignedUploadPart:
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
         assert "Invalid token for this file/part" in response.json()["error"]
 
-    def test_expired_token(self, client, initiated_upload):
+    def test_expired_token(self, client, initiated_upload) -> None:
         """A token older than the configured lifetime is rejected."""
         file_obj = File.get_by_public_id(initiated_upload["id"])
 
@@ -167,7 +170,7 @@ class TestPresignedUploadPart:
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
         assert "Token has expired" in response.json()["error"]
 
-    def test_upload_part_invalid_status(self, client, initiated_upload):
+    def test_upload_part_invalid_status(self, client, initiated_upload) -> None:
         """Parts cannot be uploaded once the file is no longer pending/uploading."""
         file_obj = File.get_by_public_id(initiated_upload["id"])
         file_obj.upload_status = File.UploadStatus.COMPLETED
@@ -179,7 +182,7 @@ class TestPresignedUploadPart:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "Cannot upload parts" in response.json()["error"]
 
-    def test_upload_part_number_out_of_range(self, client, initiated_upload):
+    def test_upload_part_number_out_of_range(self, client, initiated_upload) -> None:
         """A part number above total_parts is rejected even with a valid token."""
         file_obj = File.get_by_public_id(initiated_upload["id"])
         token = PresignedUploadToken.mint(
@@ -195,7 +198,7 @@ class TestPresignedUploadPart:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "Invalid part number" in response.json()["error"]
 
-    def test_token_from_previous_upload_session(self, client, initiated_upload):
+    def test_token_from_previous_upload_session(self, client, initiated_upload) -> None:
         """A token minted for an earlier initiation cannot upload into a new session."""
         file_obj = File.get_by_public_id(initiated_upload["id"])
         token = PresignedUploadToken.mint(
@@ -211,7 +214,9 @@ class TestPresignedUploadPart:
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
         assert "does not match the current upload session" in response.json()["error"]
 
-    def test_token_for_other_file(self, client, user_client, temp_media_root, initiated_upload):
+    def test_token_for_other_file(
+        self, client, user_client, temp_media_root, initiated_upload
+    ) -> None:
         """A token signed for one file cannot be used on another file's URL."""
         other_file = File.objects.create(
             file_name="other.txt",

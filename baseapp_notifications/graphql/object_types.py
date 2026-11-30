@@ -125,7 +125,7 @@ _model_has_node_type: "weakref.WeakKeyDictionary[GraphQLSchema, dict[tuple, bool
 )
 
 
-def resolve_node_or_none(obj, info: graphene.ResolveInfo):
+def resolve_node_or_none(obj, info: graphene.ResolveInfo) -> object | None:
     """Return ``obj`` for a ``Node`` field, or ``None`` when no type in the schema represents it.
 
     Notifications point at arbitrary objects (generic foreign keys). Without this, an actor,
@@ -155,17 +155,17 @@ class BaseNotificationNode:
 
     @staticmethod
     @gql_optimizer.resolver_hints(model_field="actor")
-    def resolve_actor(root, info: graphene.ResolveInfo):
+    def resolve_actor(root, info: graphene.ResolveInfo) -> object | None:
         return resolve_node_or_none(root.actor, info)
 
     @staticmethod
     @gql_optimizer.resolver_hints(model_field="target")
-    def resolve_target(root, info: graphene.ResolveInfo):
+    def resolve_target(root, info: graphene.ResolveInfo) -> object | None:
         return resolve_node_or_none(root.target, info)
 
     @staticmethod
     @gql_optimizer.resolver_hints(model_field="action_object")
-    def resolve_action_object(root, info: graphene.ResolveInfo):
+    def resolve_action_object(root, info: graphene.ResolveInfo) -> object | None:
         return resolve_node_or_none(root.action_object, info)
 
     class Meta:
