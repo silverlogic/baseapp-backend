@@ -115,11 +115,10 @@ class TestReportsWithoutBaseappProfiles:
         assert content["errors"][0]["message"] == "You cannot report yourself"
         create_report.assert_not_called()
 
-    def test_user_cannot_self_report_using_target_pk_without_profiles(
+    def test_user_cannot_report_own_user_without_profiles(
         self, with_disabled_apps, django_user_client, graphql_user_client
     ) -> None:
-        user_id = django_user_client.user.id
-        target = SimpleNamespace(pk=user_id, relay_id="target-relay-id")
+        target = django_user_client.user
         report_type = SimpleNamespace(pk=5, relay_id="report-type-relay-id")
 
         with (
@@ -143,6 +142,51 @@ class TestReportsWithoutBaseappProfiles:
 
         assert content["errors"][0]["message"] == "You cannot report yourself"
         create_report.assert_not_called()
+
+    def test_target_pk_matching_user_id_is_not_a_self_report_without_profiles(
+        self, with_disabled_apps, django_user_client, graphql_user_client
+    ) -> None:
+        # A non-user target (e.g. a comment) whose pk happens to equal the reporter's id
+        # belongs to someone else, so it must stay reportable.
+        user_id = django_user_client.user.id
+        target = SimpleNamespace(
+            pk=user_id, user_id=user_id + 1, relay_id="target-relay-id", refresh_from_db=Mock()
+        )
+        Report = swapper.load_model("baseapp_reports", "Report")
+        ReportType = swapper.load_model("baseapp_reports", "ReportType")
+        report_type = ReportType(pk=5, key="spam", label="Spam")
+        fake_report = Report(
+            pk=1, user=django_user_client.user, report_type=report_type, report_subject="spam"
+        )
+
+        with (
+            patch(
+                "baseapp_reports.graphql.mutations.get_obj_from_relay_id",
+                side_effect=[target, report_type],
+            ),
+            patch(
+                "baseapp_reports.graphql.mutations.DocumentId.get_or_create_for_object",
+                return_value=object(),
+            ),
+            patch(
+                "baseapp_reports.graphql.mutations.Report.objects.create",
+                return_value=fake_report,
+            ) as create_report,
+        ):
+            response = graphql_user_client(
+                REPORT_CREATE_GRAPHQL,
+                variables={
+                    "input": {
+                        "targetObjectId": "target-relay-id",
+                        "reportTypeId": "report-type-relay-id",
+                        "reportSubject": "spam",
+                    }
+                },
+            )
+            content = response.json()
+
+        assert "errors" not in content
+        create_report.assert_called_once()
 
     def test_query_all_report_types_works_through_graphql_request(
         self, with_disabled_apps, graphql_client

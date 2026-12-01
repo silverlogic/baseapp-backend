@@ -116,6 +116,12 @@ post_save.connect(notify_on_comment_created, sender=Comment, dispatch_uid="notif
 
 ## Permissions
 
+`hasPerm(perm: "report")` on a comment (`<app_label>.report_comment`) is true for any
+signed-in user except the comment's author, including when the comment was posted as
+the profile they are acting as. It needs `baseapp_reports` installed. The comment type
+implements `ReportsInterface` (`reportsCount`, `myReport`, `reports`) when
+`baseapp_reports` is installed.
+
 In can inherit `baseapp_comments.permissions.CommentsPermissionsBackend` to customize the permissions.
 
 ```python

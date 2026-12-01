@@ -32,7 +32,7 @@ def graphql_query(
     client=None,
     graphql_url=None,
     content_type="application/json",
-    extra={},
+    extra=None,
     queries=None,
 ) -> HttpResponse | tuple[HttpResponse, QueryData]:
     """
@@ -61,7 +61,8 @@ def graphql_query(
     if not graphql_url:
         graphql_url = graphene_settings.TESTING_ENDPOINT
 
-    body = extra
+    # Copy so a call never inherits the previous call's "variables" through a shared dict.
+    body = dict(extra or {})
     body["query"] = query
     if operation_name:
         body["operationName"] = operation_name

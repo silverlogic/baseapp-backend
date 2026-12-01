@@ -163,3 +163,51 @@ def reverse_seed_default_report_types(apps, schema_editor) -> None:
     report_type_uris = _get_report_type_uris(ReportType)
     with pgtrigger.ignore(*report_type_uris):
         rt_qs.all().delete()
+
+
+def add_default_report_type_targets(
+    apps,
+    schema_editor,
+    *,
+    content_type_targets,
+    base_types=None,
+    adult_content_subtypes=None,
+) -> None:
+    """
+    Attach content types to the default `ReportType` rows that already exist, without
+    touching their labels or the content types they already have.
+
+    Use it when `seed_default_report_types` ran before a target app's models were part of
+    the migration state, so that alias was silently dropped. Comments are the usual case:
+    a reports migration that doesn't depend on the comments app can't see `Comment`, and
+    `spam`, `inappropriate` and `fake` end up offered for nothing. Make the new migration
+    depend on the target app's latest migration, then:
+
+        def forwards(apps, schema_editor):
+            add_default_report_type_targets(
+                apps,
+                schema_editor,
+                content_type_targets={"comment": ("comments", "Comment")},
+            )
+
+    Report types an admin deleted or renamed (a different `key`) are left alone.
+    """
+    ReportType = get_apps_model(apps, "baseapp_reports", "ReportType")
+    ContentType = get_apps_model(apps, "contenttypes", "ContentType")
+    rt_qs, ct_qs = _alias_pinned_managers(schema_editor, ReportType, ContentType)
+
+    resolved_cts = _resolve_content_types(apps, ContentType, ct_qs, content_type_targets)
+    if not resolved_cts:
+        return
+
+    specs = [
+        *(base_types or DEFAULT_REPORT_TYPES),
+        *(adult_content_subtypes or DEFAULT_ADULT_CONTENT_SUBTYPES),
+    ]
+    for spec in specs:
+        cts = [resolved_cts[a] for a in spec.get("targets", []) if a in resolved_cts]
+        if not cts:
+            continue
+        report_type = rt_qs.filter(key=spec["key"]).first()
+        if report_type is not None:
+            report_type.content_types.add(*cts)

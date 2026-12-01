@@ -73,6 +73,26 @@ The `Report.save()` / `Report.delete()` hooks already maintain
 `ReportableMetadata.reports_count` for you whenever a report is added or
 removed.
 
+### Report types per content type
+
+`allReportTypes(targetObjectId: ...)` only returns the `ReportType` rows wired to the
+target's content type (`ReportType.content_types`). Seed the defaults with
+`seed_default_report_types(...)` from
+`baseapp_reports.migration_helpers.seed_default_report_types_helper`, passing the
+content types your project reports on (`comment`, `page`, `profile`).
+
+That helper silently drops a target whose app isn't in the migration state yet. If your
+seed migration didn't depend on the comments app, `spam`, `inappropriate` and `fake` are
+offered for nothing. Add a migration that depends on the comments app's latest
+migration and calls `add_default_report_type_targets(...)`: it adds the missing content
+types without changing labels or the content types already set.
+
+### Self-reports
+
+`reportCreate` rejects a report on the reporter's own user, on the profile they are
+acting as, and on content they authored (a target whose `user_id` is theirs, or whose
+`profile_id` is their current profile's). See `baseapp_reports.utils.is_self_report`.
+
 ## How to customise the Report model
 
 Define a concrete model that subclasses the abstracts in your project:

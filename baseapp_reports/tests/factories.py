@@ -21,7 +21,7 @@ class ReportTypeFactory(factory.django.DjangoModelFactory):
         if not create:
             return
         if extracted:
-            self.content_types = [ContentType.objects.get_for_model(extracted)]
+            self.content_types.set([ContentType.objects.get_for_model(extracted)])
 
 
 class AbstractReportFactory(factory.django.DjangoModelFactory):

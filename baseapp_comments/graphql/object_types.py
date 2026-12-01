@@ -120,6 +120,7 @@ class BaseCommentObjectType:
             "MentionsInterface",
             "NodeActivityLogInterface",
             "FilesInterface",
+            "ReportsInterface",
         )
         model = Comment
         fields = (
@@ -157,12 +158,16 @@ class BaseCommentObjectType:
         queryset = super().pre_optimization_hook(queryset, optimizer)
         queryset = queryset.select_related("target_document", "target_document__content_type")
 
-        # Required for CommentsInterface.resolve_comments checks (no longer a column).
+        # Required for CommentsInterface.resolve_comments checks (no longer a column), and
+        # for the author checks behind hasPerm (change / delete / report) — without the
+        # author columns each comment's permission check reloads the row.
         required_fields = [
             "id",
             "target_document_id",
             "in_reply_to_id",
             "status",
+            "user_id",
+            *apply_if_installed("baseapp_profiles", ["profile_id"]),
         ]
         optimizer.only_fields.extend(required_fields)
         if "comments" in optimizer.prefetch_related:
@@ -181,6 +186,10 @@ class BaseCommentObjectType:
 
         # Annotate files metadata so FilesInterface resolvers don't N+1.
         if service := shared_services.get("files_metadata"):
+            queryset = service.annotate_queryset(queryset)
+
+        # Annotate reportable metadata so ReportsInterface.reportsCount doesn't N+1.
+        if service := shared_services.get("reportable_metadata"):
             queryset = service.annotate_queryset(queryset)
 
         return queryset
