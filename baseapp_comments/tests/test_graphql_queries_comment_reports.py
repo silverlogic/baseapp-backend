@@ -21,6 +21,9 @@ COMMENT_REPORTS_QUERY = """
                             id
                             canReport: hasPerm(perm: "report")
                             reportsCount
+                            myReport {
+                                id
+                            }
                         }
                     }
                 }
@@ -91,4 +94,48 @@ def test_reports_count_on_comments_does_not_n_plus_one(graphql_user_client) -> N
         small=1,
         big=6,
         hint="BaseCommentObjectType.pre_optimization_hook lost the reportable_metadata annotation",
+    )
+
+
+def test_my_report_on_comments(django_user_client, graphql_user_client) -> None:
+    page = PageFactory()
+    reported_comment = CommentFactory(target=page)
+    other_comment = CommentFactory(target=page)
+    my_report = ReportFactory(target=reported_comment, user=django_user_client.user)
+    ReportFactory(target=other_comment)
+
+    response = graphql_user_client(COMMENT_REPORTS_QUERY, variables={"id": page.relay_id})
+    comments = _comments_by_id(response.json())
+
+    assert comments[reported_comment.relay_id]["myReport"] == {"id": my_report.relay_id}
+    assert comments[other_comment.relay_id]["myReport"] is None
+
+
+def test_my_report_on_comments_is_none_for_anon(graphql_client) -> None:
+    page = PageFactory()
+    comment = CommentFactory(target=page)
+    ReportFactory(target=comment)
+
+    response = graphql_client(COMMENT_REPORTS_QUERY, variables={"id": page.relay_id})
+    comments = _comments_by_id(response.json())
+
+    assert comments[comment.relay_id]["myReport"] is None
+
+
+@override_settings(ENABLE_PUBLIC_ID_LOGIC=True)
+def test_my_report_on_comments_does_not_n_plus_one(django_user_client, graphql_user_client) -> None:
+    page = PageFactory()
+    user = django_user_client.user
+    relay_id = page.relay_id
+
+    def add_reported_comments(n) -> None:
+        for comment in CommentFactory.create_batch(n, target=page):
+            ReportFactory(target=comment, user=user)
+
+    assert_queries_dont_grow(
+        run=lambda: graphql_user_client(COMMENT_REPORTS_QUERY, variables={"id": relay_id}),
+        add_items=add_reported_comments,
+        small=1,
+        big=6,
+        hint="myReport lost the annotation from ReportableMetadataService.annotate_my_report_queryset",
     )

@@ -188,9 +188,12 @@ class BaseCommentObjectType:
         if service := shared_services.get("files_metadata"):
             queryset = service.annotate_queryset(queryset)
 
-        # Annotate reportable metadata so ReportsInterface.reportsCount doesn't N+1.
+        # Annotate reportable metadata and the viewer's report so ReportsInterface's
+        # reportsCount and myReport don't N+1.
         if service := shared_services.get("reportable_metadata"):
             queryset = service.annotate_queryset(queryset)
+            user = getattr(getattr(optimizer.info, "context", None), "user", None)
+            queryset = service.annotate_my_report_queryset(queryset, user)
 
         return queryset
 

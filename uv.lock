@@ -293,6 +293,7 @@ dependencies = [
     { name = "django-pghistory" },
     { name = "django-pgtrigger" },
     { name = "django-phonenumber-field" },
+    { name = "django-translated-fields" },
     { name = "djangorestframework" },
     { name = "djangorestframework-expander" },
     { name = "djmail" },
@@ -344,7 +345,6 @@ notifications = [
 ]
 pages = [
     { name = "django-quill-editor" },
-    { name = "django-translated-fields" },
 ]
 payments = [
     { name = "stripe" },
@@ -446,7 +446,7 @@ requires-dist = [
     { name = "django-push-notifications", extras = ["fcm", "wp", "apns-async"], marker = "extra == 'notifications'", specifier = ">=3.2" },
     { name = "django-quill-editor", marker = "extra == 'pages'", specifier = ">=0.1.42" },
     { name = "django-sendgrid-v5", marker = "extra == 'messagetemplates'", specifier = ">=1.2" },
-    { name = "django-translated-fields", marker = "extra == 'pages'", specifier = ">=0.13" },
+    { name = "django-translated-fields", specifier = ">=0.13" },
     { name = "django-zeal", marker = "extra == 'n-plus-one'", specifier = ">=2.3,<3" },
     { name = "djangorestframework", specifier = ">=3.17.2,<3.18" },
     { name = "djangorestframework-expander", specifier = ">=0.2.3" },

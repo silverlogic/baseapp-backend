@@ -89,7 +89,8 @@ types without changing labels or the content types already set.
 
 ### Translated report type labels
 
-`ReportType.label` is a `TranslatedFieldWithFallback` from `django-translated-fields`:
+`ReportType.label` is a `TranslatedFieldWithFallback` from `django-translated-fields`
+(a core dependency of `baseapp-backend`, so no extra is needed):
 there is one column per entry in `settings.LANGUAGES` (`label_en`, `label_es`, ...).
 Only the first language's column is required. `label` and the GraphQL `label` field
 return the label in the active language (`Accept-Language` on requests), or the

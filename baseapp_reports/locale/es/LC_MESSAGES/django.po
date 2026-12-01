@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-15 20:34+0000\n"
+"POT-Creation-Date: 2026-12-01 15:52+0000\n"
 "PO-Revision-Date: 2026-10-12 16:00+0000\n"
 "Last-Translator: BaseApp i18n <dev@tsl.io>\n"
 "Language-Team: Spanish\n"
@@ -29,6 +29,50 @@ msgstr "No tienes permiso para realizar esta acción"
 #: graphql/mutations.py
 msgid "You cannot report yourself"
 msgstr "No puedes reportarte a ti mismo"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Spam"
+msgstr "Spam"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Inappropriate"
+msgstr "Inapropiado"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Fake"
+msgstr "Falso"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Other"
+msgstr "Otro"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Scam or fraud"
+msgstr "Estafa o fraude"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Adult Content"
+msgstr "Contenido para adultos"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Violence, hate or exploitation"
+msgstr "Violencia, odio o explotación"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Bulling or unwanted contact"
+msgstr "Acoso o contacto no deseado"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Pornography"
+msgstr "Pornografía"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Child abuse"
+msgstr "Abuso infantil"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Prostituition"
+msgstr "Prostitución"
 
 #: models.py
 msgid "key"
@@ -77,47 +121,3 @@ msgstr "cantidad de reportes"
 #: models.py
 msgid "reportable metadata"
 msgstr "metadatos de reporte"
-
-#: migration_helpers/seed_default_report_types_helper.py
-msgid "Spam"
-msgstr "Spam"
-
-#: migration_helpers/seed_default_report_types_helper.py
-msgid "Inappropriate"
-msgstr "Inapropiado"
-
-#: migration_helpers/seed_default_report_types_helper.py
-msgid "Fake"
-msgstr "Falso"
-
-#: migration_helpers/seed_default_report_types_helper.py
-msgid "Other"
-msgstr "Otro"
-
-#: migration_helpers/seed_default_report_types_helper.py
-msgid "Scam or fraud"
-msgstr "Estafa o fraude"
-
-#: migration_helpers/seed_default_report_types_helper.py
-msgid "Adult Content"
-msgstr "Contenido para adultos"
-
-#: migration_helpers/seed_default_report_types_helper.py
-msgid "Violence, hate or exploitation"
-msgstr "Violencia, odio o explotación"
-
-#: migration_helpers/seed_default_report_types_helper.py
-msgid "Bulling or unwanted contact"
-msgstr "Acoso o contacto no deseado"
-
-#: migration_helpers/seed_default_report_types_helper.py
-msgid "Pornography"
-msgstr "Pornografía"
-
-#: migration_helpers/seed_default_report_types_helper.py
-msgid "Child abuse"
-msgstr "Abuso infantil"
-
-#: migration_helpers/seed_default_report_types_helper.py
-msgid "Prostituition"
-msgstr "Prostitución"

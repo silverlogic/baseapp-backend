@@ -69,10 +69,8 @@ def graphql_query(
     if variables:
         body["variables"] = variables
     if input_data:
-        if "variables" in body:
-            body["variables"]["input"] = input_data
-        else:
-            body["variables"] = {"input": input_data}
+        # Copy before adding "input" so the caller's variables dict is never modified.
+        body["variables"] = {**(body.get("variables") or {}), "input": input_data}
 
     if content_type == "application/json":
         encoded_body = json.dumps(body)

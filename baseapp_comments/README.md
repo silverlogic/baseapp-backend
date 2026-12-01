@@ -120,7 +120,8 @@ post_save.connect(notify_on_comment_created, sender=Comment, dispatch_uid="notif
 signed-in user except the comment's author, including when the comment was posted as
 the profile they are acting as. It needs `baseapp_reports` installed. The comment type
 implements `ReportsInterface` (`reportsCount`, `myReport`, `reports`) when
-`baseapp_reports` is installed.
+`baseapp_reports` is installed. Comment lists annotate `reportsCount` and the viewer's
+report, so selecting `myReport` costs one query for the whole list, not one per comment.
 
 In can inherit `baseapp_comments.permissions.CommentsPermissionsBackend` to customize the permissions.
 
