@@ -260,8 +260,8 @@ not read the private comment, and only those who may read it can post such a rep
 - `node(id)` / `comment(id)` of a comment, which returns `null`, because `view_comment` also requires
   `view_target_comments` on the comment's target.
 - Every field that returns a comment without going through `node(id)`: `Comment.inReplyTo`,
-  `Comment.target` (when the target is a comment) and the `commentDelete` payload return `null`
-  for a comment the user may not `view_comment`.
+  `Comment.target` (when the target is a comment), `Report.target` and the `commentDelete` payload
+  return `null` for a comment the user may not `view_comment`.
 - `commentCreate`: `add_comment` on a comment and `reply_comment` also require `view_comment` on
   it, so a hidden comment can't be replied to or commented on.
 - `reactionToggle` and `reportCreate`, which resolve their target with `node(id)` and refuse a

@@ -52,6 +52,8 @@ and `*plugin_registry.get_all_graphql_mutations()`. `reportCreate` and
 `reportCreate` loads its target through the target type's `get_node`, the same check as
 `node(id)`, and refuses a target that returns `null` for the user (a private profile, a comment
 the user may not view), so a hidden object can't be reported or read back from the payload.
+`Report.target` returns `null` for a comment the user may not view (`view_comment`), for example
+a comment whose target went private after it was reported. Other targets are returned as they are.
 
 ### Reporting counts on a model
 
