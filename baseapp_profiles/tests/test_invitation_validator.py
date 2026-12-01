@@ -83,7 +83,9 @@ def test_a_resend_that_opens_a_new_row_is_validated(settings, mailoutbox) -> Non
     assert ProfileUserRole.objects.count() == 1
 
 
-def test_graphql_reports_the_validator_code(validator, django_user_client, graphql_user_client):
+def test_graphql_reports_the_validator_code(
+    validator, django_user_client, graphql_user_client
+) -> None:
     profile = ProfileFactory(owner=django_user_client.user)
 
     content = graphql_user_client(

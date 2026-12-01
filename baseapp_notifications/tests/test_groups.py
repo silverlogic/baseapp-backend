@@ -471,7 +471,7 @@ def test_set_locks_the_user_against_concurrent_duplicates(notification_groups_re
 
 
 def test_audience_that_raises_hides_the_group(notification_groups_registry, caplog) -> None:
-    def broken(user):
+    def broken(user) -> None:
         raise AttributeError("no profile")
 
     register_notification_group("everyone", label="Everyone")

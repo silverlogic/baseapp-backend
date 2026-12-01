@@ -226,7 +226,7 @@ def test_a_too_deep_chain_fails_closed(private_pages, monkeypatch) -> None:
 
 
 class OverridesAHelperOnly(CommentsPermissionsBackend):
-    def _target_comments_perm(self, user_obj, perm, obj):
+    def _target_comments_perm(self, user_obj, perm, obj) -> bool:
         return False
 
 

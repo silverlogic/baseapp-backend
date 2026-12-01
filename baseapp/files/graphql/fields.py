@@ -21,7 +21,9 @@ class FileThumbnailField(ThumbnailField):
         public_resolver = super().get_resolver(parent_resolver)
         resolver = self.resolver or parent_resolver
 
-        def resolve(instance, info: graphene.ResolveInfo, width: int, height: int, **kwargs):
+        def resolve(
+            instance, info: graphene.ResolveInfo, width: int, height: int, **kwargs
+        ) -> str | None:
             if not files_storage_is_private():
                 return public_resolver(instance, info, width, height, **kwargs)
 

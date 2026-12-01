@@ -7,6 +7,8 @@ The testproject's concrete model has no project columns, so these tests use the 
 `email` column the abstract model declares.
 """
 
+from collections.abc import Callable
+
 import graphene
 import pytest
 import swapper
@@ -201,7 +203,7 @@ class Mutation(graphene.ObjectType):
 
 
 @pytest.fixture
-def run():
+def run() -> Callable[..., dict]:
     schema = graphene.Schema(query=Query, mutation=Mutation)
 
     def execute(user, query: str, variables: dict) -> dict:

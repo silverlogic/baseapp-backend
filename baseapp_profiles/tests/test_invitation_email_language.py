@@ -9,6 +9,7 @@ from django.utils import translation
 from baseapp_core.exceptions import DeepLinkFetchError
 from baseapp_core.tests.factories import UserFactory
 from baseapp_profiles.emails import create_invitation, send_invitation_email
+from baseapp_profiles.models import AbstractProfileUserRole
 from baseapp_profiles.tests.factories import ProfileFactory
 
 pytestmark = pytest.mark.django_db
@@ -28,7 +29,7 @@ def translated(language: str, msgid: str) -> str:
 
 
 @pytest.fixture
-def invitation():
+def invitation() -> AbstractProfileUserRole:
     inviter = UserFactory(preferred_language="en")
     profile = ProfileFactory(owner=inviter, name="Acme")
     invitation = create_invitation(profile, inviter, "invitee@example.com")
