@@ -23,13 +23,16 @@ ReportType = swapper.load_model("baseapp_reports", "ReportType")
 
 
 class BaseReportTypeObjectType:
+    # `label` is a TranslatedField, not a model field: resolve it in the request language
+    # (`Accept-Language`), falling back to the first language in `settings.LANGUAGES`.
+    label = graphene.String(required=True)
+
     class Meta:
         interfaces = (RelayNode,)
         model = ReportType
         fields = (
             "id",
             "key",
-            "label",
             "content_types",
             "sub_types",
             "parent_type",

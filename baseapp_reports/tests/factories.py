@@ -16,6 +16,15 @@ class ReportTypeFactory(factory.django.DjangoModelFactory):
     class Meta:
         model = ReportType
 
+    @classmethod
+    def _adjust_kwargs(cls, **kwargs) -> dict:
+        # `label` is a TranslatedField, which `Model.__init__` doesn't accept: store it in
+        # the first language's column, the one the other languages fall back to.
+        label = kwargs.pop("label", None)
+        if label is not None:
+            kwargs.setdefault(ReportType.label.fields[0], label)
+        return kwargs
+
     @factory.post_generation
     def set_content_types(self, create, extracted, **kwargs) -> None:
         if not create:

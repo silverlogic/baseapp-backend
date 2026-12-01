@@ -43,7 +43,7 @@ class TestReportsWithoutBaseappProfiles:
         target = SimpleNamespace(
             pk=25, user_id=77, relay_id="target-relay-id", refresh_from_db=Mock()
         )
-        report_type = ReportType(pk=5, key="spam", label="Spam")
+        report_type = ReportType(pk=5, key="spam", label_en="Spam")
         fake_report = Report(
             pk=1,
             user=django_user_client.user,
@@ -154,7 +154,7 @@ class TestReportsWithoutBaseappProfiles:
         )
         Report = swapper.load_model("baseapp_reports", "Report")
         ReportType = swapper.load_model("baseapp_reports", "ReportType")
-        report_type = ReportType(pk=5, key="spam", label="Spam")
+        report_type = ReportType(pk=5, key="spam", label_en="Spam")
         fake_report = Report(
             pk=1, user=django_user_client.user, report_type=report_type, report_subject="spam"
         )

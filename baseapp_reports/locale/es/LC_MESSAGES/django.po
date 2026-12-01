@@ -77,3 +77,47 @@ msgstr "cantidad de reportes"
 #: models.py
 msgid "reportable metadata"
 msgstr "metadatos de reporte"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Spam"
+msgstr "Spam"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Inappropriate"
+msgstr "Inapropiado"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Fake"
+msgstr "Falso"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Other"
+msgstr "Otro"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Scam or fraud"
+msgstr "Estafa o fraude"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Adult Content"
+msgstr "Contenido para adultos"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Violence, hate or exploitation"
+msgstr "Violencia, odio o explotación"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Bulling or unwanted contact"
+msgstr "Acoso o contacto no deseado"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Pornography"
+msgstr "Pornografía"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Child abuse"
+msgstr "Abuso infantil"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Prostituition"
+msgstr "Prostitución"

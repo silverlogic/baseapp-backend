@@ -36,7 +36,7 @@ def test_adds_comment_content_type_without_dropping_existing_ones() -> None:
 
 
 def test_keeps_labels_and_skips_missing_types() -> None:
-    ReportType.objects.filter(key="spam").update(label="Junk")
+    ReportType.objects.filter(key="spam").update(label_en="Junk")
     ReportType.objects.filter(key="fake").delete()
 
     add_default_report_type_targets(apps, None, content_type_targets=COMMENT_TARGET)
@@ -57,7 +57,7 @@ def test_is_a_no_op_for_apps_that_are_not_installed() -> None:
 
 def test_custom_type_specs() -> None:
     comment_ct = ContentType.objects.get_for_model(Comment)
-    custom = ReportType.objects.create(key="custom", label="Custom")
+    custom = ReportType.objects.create(key="custom", label_en="Custom")
 
     add_default_report_type_targets(
         apps,

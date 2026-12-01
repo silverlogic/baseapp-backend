@@ -87,6 +87,34 @@ offered for nothing. Add a migration that depends on the comments app's latest
 migration and calls `add_default_report_type_targets(...)`: it adds the missing content
 types without changing labels or the content types already set.
 
+### Translated report type labels
+
+`ReportType.label` is a `TranslatedFieldWithFallback` from `django-translated-fields`:
+there is one column per entry in `settings.LANGUAGES` (`label_en`, `label_es`, ...).
+Only the first language's column is required. `label` and the GraphQL `label` field
+return the label in the active language (`Accept-Language` on requests), or the
+first language's label when that column is empty. Create rows with the per-language
+columns (`ReportType.objects.create(key=..., label_en=...)`); `Model.__init__` doesn't
+accept `label=`. The admin shows one input per language.
+
+The seeded labels are translated: `seed_default_report_types(...)` writes each
+`label_<language>` column with the translation from `baseapp_reports/locale`
+(es and pt are included; other languages get the English label unless your project's
+catalogs translate it).
+
+Existing projects need a migration on their concrete `ReportType`. `makemigrations`
+can't write it for you, because it asks whether `label` was renamed. Write it by hand,
+like `testproject/reports/migrations/0005_translate_reporttype_label.py`:
+
+1. `RenameField` `label` to the first language's column (`label_en` when
+   `settings.LANGUAGES` starts with English), so the current labels are kept.
+2. `AddField` the other `label_<language>` columns with `blank=True, default=""`.
+3. `RunPython(translate_default_report_type_labels, migrations.RunPython.noop)`.
+   It translates the default report types into every language. A row whose label an
+   admin changed is left alone.
+
+Run `makemigrations --check` afterwards to confirm the state matches the model.
+
 ### Self-reports
 
 `reportCreate` rejects a report on the reporter's own user, on the profile they are
