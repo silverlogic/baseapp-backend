@@ -8,6 +8,7 @@ from baseapp_core.graphql import RelayMutation, get_obj_from_relay_id, login_req
 from baseapp_core.models import DocumentId
 
 from ..permissions import ADD_REPORT_PERMISSION
+from ..services import MY_REPORT_ID_ANNOTATION
 from ..utils import is_self_report
 from .object_types import ReportsInterface
 
@@ -54,6 +55,11 @@ class ReportCreate(RelayMutation):
         )
 
         target.refresh_from_db()
+        # The target came through get_node, whose queryset may annotate reportsCount and
+        # myReport from before this report existed. refresh_from_db() keeps annotations, so
+        # drop them and let the resolvers read the current values.
+        for annotation in ("_reportable_reports_count", MY_REPORT_ID_ANNOTATION):
+            vars(target).pop(annotation, None)
 
         return cls(
             report=ReportObjectType._meta.connection.Edge(node=report, cursor=offset_to_cursor(0)),
