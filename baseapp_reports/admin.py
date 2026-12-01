@@ -2,6 +2,7 @@ from typing import TYPE_CHECKING
 
 import swapper
 from django.contrib import admin
+from translated_fields import TranslatedFieldAdmin
 
 from baseapp_core.admin_helpers import ModelAdmin
 
@@ -13,9 +14,9 @@ Report = swapper.load_model("baseapp_reports", "Report")
 
 
 @admin.register(ReportType)
-class ReportTypeAdmin(ModelAdmin):
+class ReportTypeAdmin(TranslatedFieldAdmin, ModelAdmin):
     list_display = ("id", "key", "label", "parent_type")
-    search_fields = ("key", "label")
+    search_fields = ("key", *ReportType.label.fields)
     date_hierarchy = "created"
 
 
