@@ -14,6 +14,7 @@ from .factories import ChatRoomFactory, ChatRoomParticipantFactory, MessageFacto
 
 pytestmark = pytest.mark.django_db
 
+ChatRoomParticipant = swapper.load_model("baseapp_chats", "ChatRoomParticipant")
 UnreadMessageCount = swapper.load_model("baseapp_chats", "UnreadMessageCount")
 
 
@@ -90,8 +91,50 @@ ROOM_PARTICIPANTS_GRAPHQL = """
     }
 """
 
+ROOM_TITLE_GRAPHQL = """
+        query GetRoom($roomId: ID!) {
+            chatRoom(id: $roomId) {
+                id
+                title
+            }
+        }
+    """
 
-def test_user_can_list_rooms(graphql_user_client, django_user_client):
+ROOM_TITLE_AND_IMAGE_GRAPHQL = """
+        query GetRoom($roomId: ID!) {
+            chatRoom(id: $roomId) {
+                id
+                image(width: 100, height: 100)
+            }
+        }
+    """
+
+ROOM_OTHER_PARTICIPANT_GRAPHQL = """
+        query GetRoom($roomId: ID!) {
+            chatRoom(id: $roomId) {
+                id
+                isGroup
+                otherParticipant {
+                    id
+                    profile {
+                        name
+                    }
+                }
+            }
+        }
+    """
+
+ROOM_IS_SOLE_ADMIN_GRAPHQL = """
+        query GetRoom($roomId: ID!) {
+            chatRoom(id: $roomId) {
+                id
+                isSoleAdmin
+            }
+        }
+    """
+
+
+def test_user_can_list_rooms(graphql_user_client, django_user_client) -> None:
     user_profie = ProfileFactory()
     friend_profile = ProfileFactory()
 
@@ -118,7 +161,7 @@ def test_user_can_list_rooms(graphql_user_client, django_user_client):
     assert len(content["data"]["me"]["profile"]["chatRooms"]["edges"]) == 2
 
 
-def test_unread_messages_count(graphql_user_client, django_user_client):
+def test_unread_messages_count(graphql_user_client, django_user_client) -> None:
     my_profile = django_user_client.user.profile
     friend_profile = ProfileFactory()
     room = ChatRoomFactory(created_by=django_user_client.user)
@@ -141,7 +184,7 @@ def test_unread_messages_count(graphql_user_client, django_user_client):
     )
 
 
-def test_filter_rooms_with_unread_messages(graphql_user_client, django_user_client):
+def test_filter_rooms_with_unread_messages(graphql_user_client, django_user_client) -> None:
     my_profile = django_user_client.user.profile
     friend_in_room_with_unread = ProfileFactory()
     friend_in_room_with_read = ProfileFactory()
@@ -174,7 +217,7 @@ def test_filter_rooms_with_unread_messages(graphql_user_client, django_user_clie
     )
 
 
-def test_archived_chats(django_client):
+def test_archived_chats(django_client) -> None:
     me = UserFactory()
     my_profile = me.profile
     friend = UserFactory()
@@ -207,7 +250,7 @@ def test_archived_chats(django_client):
     assert len(content["data"]["profile"]["chatRooms"]["edges"]) == 0
 
 
-def test_can_filter_by_room_title(django_client):
+def test_can_filter_by_room_title(django_client) -> None:
     user_1 = UserFactory(first_name="Luke", last_name="Skywalker")
     profile_1 = user_1.profile
 
@@ -272,7 +315,7 @@ def test_can_filter_by_room_title(django_client):
     assert room_4.relay_id not in room_ids  # room name 'Star Wars'
 
 
-def test_can_filter_unread_rooms_by_title(django_client):
+def test_can_filter_unread_rooms_by_title(django_client) -> None:
     user_1 = UserFactory(first_name="Luke", last_name="Skywalker (Artist)")
     profile_1 = user_1.profile
     profile_2 = ProfileFactory(name="Darth Vader")
@@ -332,7 +375,7 @@ def test_can_filter_unread_rooms_by_title(django_client):
     assert room_5.relay_id not in room_ids  # room name 'Star Wars, Part I', but no unread messages
 
 
-def test_can_filter_archived_rooms_by_title(django_client):
+def test_can_filter_archived_rooms_by_title(django_client) -> None:
     user_1 = UserFactory(first_name="Tester", last_name="11")
     profile_1 = user_1.profile
     profile_2 = ProfileFactory(name="Shrek")
@@ -384,7 +427,7 @@ def test_can_filter_archived_rooms_by_title(django_client):
     assert room_5.relay_id in room_ids  # room name 'Oceans 11'
 
 
-def test_cant_list_rooms_if_not_participating(graphql_user_client):
+def test_cant_list_rooms_if_not_participating(graphql_user_client) -> None:
     user = UserFactory()
 
     user_room = ChatRoomFactory(created_by=user)
@@ -401,7 +444,9 @@ def test_cant_list_rooms_if_not_participating(graphql_user_client):
     assert len(content["data"]["me"]["profile"]["chatRooms"]["edges"]) == 0
 
 
-def test_rooms_list_are_ordered_by_last_message_time(graphql_user_client, django_user_client):
+def test_rooms_list_are_ordered_by_last_message_time(
+    graphql_user_client, django_user_client
+) -> None:
     user = UserFactory()
     user_2 = UserFactory()
     user_3 = UserFactory()
@@ -440,7 +485,7 @@ def test_rooms_list_are_ordered_by_last_message_time(graphql_user_client, django
     assert content["data"]["me"]["profile"]["chatRooms"]["edges"][2]["node"]["id"] == room_3_id
 
 
-def test_can_list_messages_from_participating_room(graphql_user_client, django_user_client):
+def test_can_list_messages_from_participating_room(graphql_user_client, django_user_client) -> None:
     band = ProfileFactory()
     room = ChatRoomFactory(created_by=band.owner)
 
@@ -465,7 +510,7 @@ def test_can_list_messages_from_participating_room(graphql_user_client, django_u
     )
 
 
-def test_cant_list_messages_from_non_participating_room(graphql_user_client):
+def test_cant_list_messages_from_non_participating_room(graphql_user_client) -> None:
     user = UserFactory()
     room = ChatRoomFactory(created_by=user)
 
@@ -480,7 +525,32 @@ def test_cant_list_messages_from_non_participating_room(graphql_user_client):
     assert content["data"]["chatRoom"] is None
 
 
-def test_user_cant_list_rooms_if_blocked(graphql_user_client, django_user_client):
+ROOM_NODE_GRAPHQL = """
+    query RoomNode($id: ID!) {
+        node(id: $id) {
+            ... on ChatRoom {
+                id
+            }
+        }
+    }
+"""
+
+
+def test_anonymous_user_cant_fetch_room_node(graphql_client) -> None:
+    # Regression: the view_chatroom permission check raised TypeError for an anonymous user
+    # (Sentry BASEAPP-BACKEND-TEMPLATE-GD) instead of hiding the room.
+    user = UserFactory()
+    room = ChatRoomFactory(created_by=user)
+    ChatRoomParticipantFactory(profile=user.profile, room=room)
+
+    response = graphql_client(ROOM_NODE_GRAPHQL, variables={"id": room.relay_id})
+
+    content = response.json()
+    assert "errors" not in content
+    assert content["data"]["node"] is None
+
+
+def test_user_cant_list_rooms_if_blocked(graphql_user_client, django_user_client) -> None:
     band = ProfileFactory()
     room = ChatRoomFactory(created_by=django_user_client.user)
 
@@ -504,7 +574,7 @@ def test_user_cant_list_rooms_if_blocked(graphql_user_client, django_user_client
     assert len(content["data"]["me"]["profile"]["chatRooms"]["edges"]) == 0
 
 
-def test_user_can_list_rooms_that_are_not_blocked(graphql_user_client, django_user_client):
+def test_user_can_list_rooms_that_are_not_blocked(graphql_user_client, django_user_client) -> None:
     band = ProfileFactory()
     user_2 = UserFactory()
 
@@ -537,7 +607,7 @@ def test_user_can_list_rooms_that_are_not_blocked(graphql_user_client, django_us
     assert len(content["data"]["me"]["profile"]["chatRooms"]["edges"]) == 1
 
 
-def test_user_cant_open_room_if_blocked(graphql_user_client, django_user_client):
+def test_user_cant_open_room_if_blocked(graphql_user_client, django_user_client) -> None:
     band = ProfileFactory()
     room = ChatRoomFactory(created_by=django_user_client.user)
 
@@ -558,7 +628,7 @@ def test_user_cant_open_room_if_blocked(graphql_user_client, django_user_client)
 
 def test_new_participant_cant_list_previous_messages_when_joining_group_room(
     graphql_user_client, django_user_client, django_client
-):
+) -> None:
     with freeze_time("2024-12-01 10:00:00") as frozen_time:
         existing_profile_1 = ProfileFactory()
         existing_profile_2 = ProfileFactory()
@@ -604,8 +674,8 @@ def test_new_participant_cant_list_previous_messages_when_joining_group_room(
         assert len(content["data"]["chatRoom"]["allMessages"]["edges"]) == 4
 
 
-def test_filter_participants_by_name(django_client):
-    user = UserFactory()
+def test_filter_participants_by_name(django_client) -> None:
+    user = UserFactory(first_name="Alice", last_name="Test")
     profile_1 = ProfileFactory(name="John Doe")
     profile_2 = ProfileFactory(name="Jane Smith")
     profile_3 = ProfileFactory(name="Bob Johnson")
@@ -673,7 +743,7 @@ def test_filter_participants_by_name(django_client):
 
 def test_sender_sees_empty_1on1_chat_but_recipient_does_not(
     graphql_user_client, django_user_client, django_client
-):
+) -> None:
     """
     Test that:
     - Sender sees empty 1-on-1 chat room in their chat list
@@ -725,7 +795,7 @@ def test_sender_sees_empty_1on1_chat_but_recipient_does_not(
 
 def test_group_chats_visible_to_all_participants_even_when_empty(
     graphql_user_client, django_user_client, django_client
-):
+) -> None:
     """
     Test that group chats are visible to all participants even if empty
     (filtering only applies to 1-on-1 chats)
@@ -772,3 +842,627 @@ def test_group_chats_visible_to_all_participants_even_when_empty(
 
     content = response.json()
     assert len(content["data"]["profile"]["chatRooms"]["edges"]) == 1
+
+
+def test_resolve_title_for_1on1_chat_returns_other_participant_name(django_client) -> None:
+    """
+    Test that resolve_title returns the other participant's profile name for 1-on-1 chats
+    """
+    user1 = UserFactory()
+    user2 = UserFactory()
+    user2.profile.name = "Batman"
+    user2.profile.save()
+
+    room = ChatRoomFactory(created_by=user1, is_group=False)
+    ChatRoomParticipantFactory(room=room, profile=user1.profile)
+    ChatRoomParticipantFactory(room=room, profile=user2.profile)
+
+    django_client.force_login(user1)
+    response = graphql_query(
+        ROOM_TITLE_GRAPHQL,
+        variables={"roomId": room.relay_id},
+        client=django_client,
+    )
+
+    content = response.json()
+    assert content["data"]["chatRoom"]["title"] == "Batman"
+
+
+def test_resolve_title_for_group_chat_returns_group_title(django_client) -> None:
+    """
+    Test that resolve_title returns the group title for group chats
+    """
+    user1 = UserFactory()
+    user2 = UserFactory()
+
+    room = ChatRoomFactory(created_by=user1, is_group=True, title="Justice League")
+    ChatRoomParticipantFactory(room=room, profile=user1.profile)
+    ChatRoomParticipantFactory(room=room, profile=user2.profile)
+
+    django_client.force_login(user1)
+    response = graphql_query(
+        ROOM_TITLE_GRAPHQL,
+        variables={"roomId": room.relay_id},
+        client=django_client,
+    )
+
+    content = response.json()
+    assert content["data"]["chatRoom"]["title"] == "Justice League"
+
+
+def test_resolve_title_returns_none_when_other_participant_has_no_profile(django_client) -> None:
+    """
+    Test that resolve_title returns None when other participant exists but has no profile
+    """
+    user1 = UserFactory()
+    user2 = UserFactory()
+
+    room = ChatRoomFactory(created_by=user1, is_group=False)
+    ChatRoomParticipantFactory(room=room, profile=user1.profile)
+    participant2 = ChatRoomParticipantFactory(room=room, profile=user2.profile)
+
+    # Remove the profile reference to simulate a participant without a profile
+    participant2.profile = None
+    participant2.save()
+
+    django_client.force_login(user1)
+    response = graphql_query(
+        ROOM_TITLE_GRAPHQL,
+        variables={"roomId": room.relay_id},
+        client=django_client,
+    )
+
+    content = response.json()
+    assert content["data"]["chatRoom"]["title"] is None
+
+
+def test_resolve_image_for_1on1_chat_returns_other_participant_image(
+    django_client, image_djangofile
+) -> None:
+    """
+    Test that resolve_image returns the other participant's profile image for 1-on-1 chats
+    """
+    user1 = UserFactory()
+    user2 = UserFactory()
+    user2.profile.image = image_djangofile
+    user2.profile.save()
+
+    room = ChatRoomFactory(created_by=user1, is_group=False)
+    ChatRoomParticipantFactory(room=room, profile=user1.profile)
+    ChatRoomParticipantFactory(room=room, profile=user2.profile)
+
+    django_client.force_login(user1)
+    response = graphql_query(
+        ROOM_TITLE_AND_IMAGE_GRAPHQL,
+        variables={"roomId": room.relay_id},
+        client=django_client,
+    )
+
+    content = response.json()
+    assert content["data"]["chatRoom"]["image"] is not None
+    assert content["data"]["chatRoom"]["image"] is not None
+    assert "100x100" in content["data"]["chatRoom"]["image"]
+
+
+def test_resolve_image_for_group_chat_returns_group_image(django_client, image_djangofile) -> None:
+    """
+    Test that resolve_image returns the group image for group chats
+    """
+    user1 = UserFactory()
+    user2 = UserFactory()
+
+    room = ChatRoomFactory(created_by=user1, is_group=True, image=image_djangofile)
+    ChatRoomParticipantFactory(room=room, profile=user1.profile)
+    ChatRoomParticipantFactory(room=room, profile=user2.profile)
+
+    django_client.force_login(user1)
+    response = graphql_query(
+        ROOM_TITLE_AND_IMAGE_GRAPHQL,
+        variables={"roomId": room.relay_id},
+        client=django_client,
+    )
+
+    content = response.json()
+    assert content["data"]["chatRoom"]["image"] is not None
+    assert content["data"]["chatRoom"]["image"] is not None
+    assert "100x100" in content["data"]["chatRoom"]["image"]
+
+
+def test_resolve_image_returns_none_when_other_participant_has_no_image(django_client) -> None:
+    """
+    Test that resolve_image returns None when other participant has no profile image
+    """
+    user1 = UserFactory()
+    user2 = UserFactory()
+    # user2.profile.image is None by default
+
+    room = ChatRoomFactory(created_by=user1, is_group=False)
+    ChatRoomParticipantFactory(room=room, profile=user1.profile)
+    ChatRoomParticipantFactory(room=room, profile=user2.profile)
+
+    django_client.force_login(user1)
+    response = graphql_query(
+        ROOM_TITLE_AND_IMAGE_GRAPHQL,
+        variables={"roomId": room.relay_id},
+        client=django_client,
+    )
+
+    content = response.json()
+    assert content["data"]["chatRoom"]["image"] is None
+
+
+def test_resolve_image_returns_none_when_other_participant_has_no_profile(django_client) -> None:
+    """
+    Test that resolve_image returns None when other participant exists but has no profile
+    """
+    user1 = UserFactory()
+    user2 = UserFactory()
+
+    room = ChatRoomFactory(created_by=user1, is_group=False)
+    ChatRoomParticipantFactory(room=room, profile=user1.profile)
+    participant2 = ChatRoomParticipantFactory(room=room, profile=user2.profile)
+
+    # Remove the profile reference to simulate a participant without a profile
+    participant2.profile = None
+    participant2.save()
+
+    django_client.force_login(user1)
+    response = graphql_query(
+        ROOM_TITLE_AND_IMAGE_GRAPHQL,
+        variables={"roomId": room.relay_id},
+        client=django_client,
+    )
+
+    content = response.json()
+    assert content["data"]["chatRoom"]["image"] is None
+
+
+def test_resolve_other_participant_for_1on1_chat_returns_other_participant(django_client) -> None:
+    """
+    Test that resolve_other_participant returns the other participant for 1-on-1 chats
+    """
+    user1 = UserFactory()
+    user2 = UserFactory()
+    user2.profile.name = "Robin"
+    user2.profile.save()
+
+    room = ChatRoomFactory(created_by=user1, is_group=False)
+    ChatRoomParticipantFactory(room=room, profile=user1.profile)
+    participant2 = ChatRoomParticipantFactory(room=room, profile=user2.profile)
+
+    django_client.force_login(user1)
+    response = graphql_query(
+        ROOM_OTHER_PARTICIPANT_GRAPHQL,
+        variables={"roomId": room.relay_id},
+        client=django_client,
+    )
+
+    content = response.json()
+    assert content["data"]["chatRoom"]["otherParticipant"] is not None
+    assert content["data"]["chatRoom"]["otherParticipant"]["id"] == participant2.relay_id
+    assert content["data"]["chatRoom"]["otherParticipant"]["profile"]["name"] == "Robin"
+
+
+def test_resolve_other_participant_for_group_chat_returns_none(django_client) -> None:
+    """
+    Test that resolve_other_participant returns None for group chats
+    """
+    user1 = UserFactory()
+    user2 = UserFactory()
+    user3 = UserFactory()
+
+    room = ChatRoomFactory(created_by=user1, is_group=True, title="Batcave")
+    ChatRoomParticipantFactory(room=room, profile=user1.profile)
+    ChatRoomParticipantFactory(room=room, profile=user2.profile)
+    ChatRoomParticipantFactory(room=room, profile=user3.profile)
+
+    django_client.force_login(user1)
+    response = graphql_query(
+        ROOM_OTHER_PARTICIPANT_GRAPHQL,
+        variables={"roomId": room.relay_id},
+        client=django_client,
+    )
+
+    content = response.json()
+    assert content["data"]["chatRoom"]["isGroup"] is True
+    assert content["data"]["chatRoom"]["otherParticipant"] is None
+
+
+def test_resolve_other_participant_returns_none_when_user_not_participant(django_client) -> None:
+    """
+    Test that resolve_other_participant returns None when current user is not a participant
+    """
+    user1 = UserFactory()
+    user2 = UserFactory()
+    user3 = UserFactory()  # Not a participant
+
+    room = ChatRoomFactory(created_by=user1, is_group=False)
+    ChatRoomParticipantFactory(room=room, profile=user1.profile)
+    ChatRoomParticipantFactory(room=room, profile=user2.profile)
+
+    django_client.force_login(user3)
+    response = graphql_query(
+        ROOM_OTHER_PARTICIPANT_GRAPHQL,
+        variables={"roomId": room.relay_id},
+        client=django_client,
+    )
+
+    content = response.json()
+    # User3 doesn't have permission to view the room
+    assert content["data"]["chatRoom"] is None
+
+
+def test_resolve_other_participant_excludes_current_user(django_client) -> None:
+    """
+    Test that resolve_other_participant properly excludes the current user's profile
+    """
+    user1 = UserFactory()
+    user1.profile.name = "Alfred"
+    user1.profile.save()
+
+    user2 = UserFactory()
+    user2.profile.name = "Bruce Wayne"
+    user2.profile.save()
+
+    room = ChatRoomFactory(created_by=user1, is_group=False)
+    ChatRoomParticipantFactory(room=room, profile=user1.profile)
+    ChatRoomParticipantFactory(room=room, profile=user2.profile)
+
+    # Login as user1
+    django_client.force_login(user1)
+    response = graphql_query(
+        ROOM_OTHER_PARTICIPANT_GRAPHQL,
+        variables={"roomId": room.relay_id},
+        client=django_client,
+    )
+
+    content = response.json()
+    assert content["data"]["chatRoom"]["otherParticipant"]["profile"]["name"] == "Bruce Wayne"
+
+    # Login as user2
+    django_client.force_login(user2)
+    response = graphql_query(
+        ROOM_OTHER_PARTICIPANT_GRAPHQL,
+        variables={"roomId": room.relay_id},
+        client=django_client,
+    )
+
+    content = response.json()
+    assert content["data"]["chatRoom"]["otherParticipant"]["profile"]["name"] == "Alfred"
+
+
+def test_resolve_is_sole_admin_returns_false_for_1on1_chat(django_client) -> None:
+    """
+    Test that resolve_is_sole_admin returns False for 1-on-1 chats
+    """
+    user1 = UserFactory()
+    user2 = UserFactory()
+
+    room = ChatRoomFactory(created_by=user1, is_group=False)
+    ChatRoomParticipantFactory(
+        room=room, profile=user1.profile, role=ChatRoomParticipant.ChatRoomParticipantRoles.ADMIN
+    )
+    ChatRoomParticipantFactory(room=room, profile=user2.profile)
+
+    django_client.force_login(user1)
+    response = graphql_query(
+        ROOM_IS_SOLE_ADMIN_GRAPHQL,
+        variables={"roomId": room.relay_id},
+        client=django_client,
+    )
+
+    content = response.json()
+    assert content["data"]["chatRoom"]["isSoleAdmin"] is False
+
+
+def test_resolve_is_sole_admin_returns_true_when_user_is_only_admin(django_client) -> None:
+    """
+    Test that resolve_is_sole_admin returns True when current user is the only admin
+    """
+    user1 = UserFactory()
+    user2 = UserFactory()
+    user3 = UserFactory()
+
+    room = ChatRoomFactory(created_by=user1, is_group=True, title="Wayne Manor")
+    ChatRoomParticipantFactory(
+        room=room, profile=user1.profile, role=ChatRoomParticipant.ChatRoomParticipantRoles.ADMIN
+    )
+    ChatRoomParticipantFactory(
+        room=room, profile=user2.profile, role=ChatRoomParticipant.ChatRoomParticipantRoles.MEMBER
+    )
+    ChatRoomParticipantFactory(
+        room=room, profile=user3.profile, role=ChatRoomParticipant.ChatRoomParticipantRoles.MEMBER
+    )
+
+    django_client.force_login(user1)
+    response = graphql_query(
+        ROOM_IS_SOLE_ADMIN_GRAPHQL,
+        variables={"roomId": room.relay_id},
+        client=django_client,
+    )
+
+    content = response.json()
+    assert content["data"]["chatRoom"]["isSoleAdmin"] is True
+
+
+def test_resolve_is_sole_admin_returns_false_when_multiple_admins(django_client) -> None:
+    """
+    Test that resolve_is_sole_admin returns False when there are multiple admins
+    """
+    user1 = UserFactory()
+    user2 = UserFactory()
+    user3 = UserFactory()
+
+    room = ChatRoomFactory(created_by=user1, is_group=True, title="Justice League")
+    ChatRoomParticipantFactory(
+        room=room, profile=user1.profile, role=ChatRoomParticipant.ChatRoomParticipantRoles.ADMIN
+    )
+    ChatRoomParticipantFactory(
+        room=room, profile=user2.profile, role=ChatRoomParticipant.ChatRoomParticipantRoles.ADMIN
+    )
+    ChatRoomParticipantFactory(
+        room=room, profile=user3.profile, role=ChatRoomParticipant.ChatRoomParticipantRoles.MEMBER
+    )
+
+    django_client.force_login(user1)
+    response = graphql_query(
+        ROOM_IS_SOLE_ADMIN_GRAPHQL,
+        variables={"roomId": room.relay_id},
+        client=django_client,
+    )
+
+    content = response.json()
+    assert content["data"]["chatRoom"]["isSoleAdmin"] is False
+
+
+def test_resolve_is_sole_admin_returns_false_when_user_is_not_admin(django_client) -> None:
+    """
+    Test that resolve_is_sole_admin returns False when current user is not an admin
+    """
+    user1 = UserFactory()
+    user2 = UserFactory()
+
+    room = ChatRoomFactory(created_by=user1, is_group=True, title="Arkham Asylum")
+    ChatRoomParticipantFactory(
+        room=room, profile=user1.profile, role=ChatRoomParticipant.ChatRoomParticipantRoles.ADMIN
+    )
+    ChatRoomParticipantFactory(
+        room=room, profile=user2.profile, role=ChatRoomParticipant.ChatRoomParticipantRoles.MEMBER
+    )
+
+    # Login as user2 who is a member, not admin
+    django_client.force_login(user2)
+    response = graphql_query(
+        ROOM_IS_SOLE_ADMIN_GRAPHQL,
+        variables={"roomId": room.relay_id},
+        client=django_client,
+    )
+
+    content = response.json()
+    assert content["data"]["chatRoom"]["isSoleAdmin"] is False
+
+
+def test_resolve_is_sole_admin_returns_false_when_user_not_participant(django_client) -> None:
+    """
+    Test that resolve_is_sole_admin returns False when current user is not a participant
+    """
+    user1 = UserFactory()
+    user2 = UserFactory()
+    user3 = UserFactory()  # Not a participant
+
+    room = ChatRoomFactory(created_by=user1, is_group=True, title="Secret Hideout")
+    ChatRoomParticipantFactory(
+        room=room, profile=user1.profile, role=ChatRoomParticipant.ChatRoomParticipantRoles.ADMIN
+    )
+    ChatRoomParticipantFactory(
+        room=room, profile=user2.profile, role=ChatRoomParticipant.ChatRoomParticipantRoles.MEMBER
+    )
+
+    django_client.force_login(user3)
+    response = graphql_query(
+        ROOM_IS_SOLE_ADMIN_GRAPHQL,
+        variables={"roomId": room.relay_id},
+        client=django_client,
+    )
+
+    content = response.json()
+    # User3 doesn't have permission to view the room
+    assert content["data"]["chatRoom"] is None
+
+
+def test_resolve_is_sole_admin_when_admin_leaves_and_another_becomes_sole_admin(
+    django_client,
+) -> None:
+    """
+    Test that resolve_is_sole_admin correctly reflects when one admin leaves
+    """
+    user1 = UserFactory()
+    user2 = UserFactory()
+    user3 = UserFactory()
+
+    room = ChatRoomFactory(created_by=user1, is_group=True, title="Batcave HQ")
+    participant1 = ChatRoomParticipantFactory(
+        room=room, profile=user1.profile, role=ChatRoomParticipant.ChatRoomParticipantRoles.ADMIN
+    )
+    ChatRoomParticipantFactory(
+        room=room, profile=user2.profile, role=ChatRoomParticipant.ChatRoomParticipantRoles.ADMIN
+    )
+    ChatRoomParticipantFactory(
+        room=room, profile=user3.profile, role=ChatRoomParticipant.ChatRoomParticipantRoles.MEMBER
+    )
+
+    # With 2 admins, user2 is not the sole admin
+    django_client.force_login(user2)
+    response = graphql_query(
+        ROOM_IS_SOLE_ADMIN_GRAPHQL,
+        variables={"roomId": room.relay_id},
+        client=django_client,
+    )
+
+    content = response.json()
+    assert content["data"]["chatRoom"]["isSoleAdmin"] is False
+
+    # User1 leaves (or is removed)
+    participant1.delete()
+
+    # Now user2 is the sole admin
+    response = graphql_query(
+        ROOM_IS_SOLE_ADMIN_GRAPHQL,
+        variables={"roomId": room.relay_id},
+        client=django_client,
+    )
+
+    content = response.json()
+    assert content["data"]["chatRoom"]["isSoleAdmin"] is True
+
+
+MANAGEABLE_ROOMS_GRAPHQL = """
+    query ManageableRooms($profileId: ID!, $manageable: Boolean, $q: String, $contactId: ID!) {
+        profile(id: $profileId) {
+            id
+            ... on ChatRoomsInterface {
+                chatRooms(manageable: $manageable, q: $q) {
+                    edges {
+                        node {
+                            id
+                            title
+                            participantsCount
+                            isParticipant(profileId: $contactId)
+                        }
+                    }
+                }
+            }
+        }
+    }
+"""
+
+
+def _make_room(profile, role, is_group=True, title=None, members=()):
+    room = ChatRoomFactory(is_group=is_group, title=title)
+    ChatRoomParticipantFactory(room=room, profile=profile, role=role)
+    for member in members:
+        ChatRoomParticipantFactory(
+            room=room,
+            profile=member,
+            role=ChatRoomParticipant.ChatRoomParticipantRoles.MEMBER,
+        )
+    room.participants_count = 1 + len(members)
+    room.save(update_fields=["participants_count"])
+    return room
+
+
+def test_manageable_filter_returns_only_admin_group_rooms(django_user_client, graphql_user_client):
+    my_profile = django_user_client.user.profile
+    contact = ProfileFactory()
+    roles = ChatRoomParticipant.ChatRoomParticipantRoles
+
+    admin_group = _make_room(
+        my_profile, roles.ADMIN, title="admin group", members=[ProfileFactory()]
+    )
+    # member-only group must be excluded
+    _make_room(my_profile, roles.MEMBER, title="member group", members=[ProfileFactory()])
+    # 1:1 room where user is ADMIN (creators get ADMIN) must be excluded too
+    _make_room(my_profile, roles.ADMIN, is_group=False, members=[ProfileFactory()])
+    # unrelated group must be excluded
+    _make_room(ProfileFactory(), roles.ADMIN, title="other group", members=[ProfileFactory()])
+
+    response = graphql_user_client(
+        MANAGEABLE_ROOMS_GRAPHQL,
+        variables={
+            "profileId": my_profile.relay_id,
+            "manageable": True,
+            "contactId": contact.relay_id,
+        },
+    )
+    edges = response.json()["data"]["profile"]["chatRooms"]["edges"]
+    assert len(edges) == 1
+    assert edges[0]["node"]["id"] == admin_group.relay_id
+    assert edges[0]["node"]["isParticipant"] is False
+
+
+def test_manageable_filter_combined_with_q(django_user_client, graphql_user_client):
+    my_profile = django_user_client.user.profile
+    contact = ProfileFactory()
+    roles = ChatRoomParticipant.ChatRoomParticipantRoles
+
+    matching = _make_room(my_profile, roles.ADMIN, title="Book club", members=[ProfileFactory()])
+    _make_room(my_profile, roles.ADMIN, title="Hiking crew", members=[ProfileFactory()])
+
+    response = graphql_user_client(
+        MANAGEABLE_ROOMS_GRAPHQL,
+        variables={
+            "profileId": my_profile.relay_id,
+            "manageable": True,
+            "q": "book",
+            "contactId": contact.relay_id,
+        },
+    )
+    edges = response.json()["data"]["profile"]["chatRooms"]["edges"]
+    assert len(edges) == 1
+    assert edges[0]["node"]["id"] == matching.relay_id
+
+
+def test_manageable_false_returns_all_member_rooms(django_user_client, graphql_user_client):
+    my_profile = django_user_client.user.profile
+    contact = ProfileFactory()
+    roles = ChatRoomParticipant.ChatRoomParticipantRoles
+
+    _make_room(my_profile, roles.ADMIN, title="admin group", members=[ProfileFactory()])
+    _make_room(my_profile, roles.MEMBER, title="member group", members=[ProfileFactory()])
+
+    response = graphql_user_client(
+        MANAGEABLE_ROOMS_GRAPHQL,
+        variables={
+            "profileId": my_profile.relay_id,
+            "manageable": False,
+            "contactId": contact.relay_id,
+        },
+    )
+    edges = response.json()["data"]["profile"]["chatRooms"]["edges"]
+    assert len(edges) == 2
+
+
+def test_is_participant_true_for_member_false_for_non_member(
+    django_user_client, graphql_user_client
+):
+    my_profile = django_user_client.user.profile
+    contact = ProfileFactory()
+    roles = ChatRoomParticipant.ChatRoomParticipantRoles
+
+    room_with_contact = _make_room(my_profile, roles.ADMIN, title="with contact", members=[contact])
+    room_without_contact = _make_room(
+        my_profile, roles.ADMIN, title="without contact", members=[ProfileFactory()]
+    )
+
+    response = graphql_user_client(
+        MANAGEABLE_ROOMS_GRAPHQL,
+        variables={
+            "profileId": my_profile.relay_id,
+            "manageable": True,
+            "contactId": contact.relay_id,
+        },
+    )
+    edges = response.json()["data"]["profile"]["chatRooms"]["edges"]
+    by_id = {edge["node"]["id"]: edge["node"]["isParticipant"] for edge in edges}
+    assert by_id[room_with_contact.relay_id] is True
+    assert by_id[room_without_contact.relay_id] is False
+
+
+def test_is_participant_with_invalid_profile_id_returns_null(
+    django_user_client, graphql_user_client
+):
+    my_profile = django_user_client.user.profile
+    roles = ChatRoomParticipant.ChatRoomParticipantRoles
+    _make_room(my_profile, roles.ADMIN, title="group", members=[ProfileFactory()])
+
+    response = graphql_user_client(
+        MANAGEABLE_ROOMS_GRAPHQL,
+        variables={
+            "profileId": my_profile.relay_id,
+            "manageable": True,
+            "contactId": "not-a-valid-relay-id",
+        },
+    )
+    edges = response.json()["data"]["profile"]["chatRooms"]["edges"]
+    assert len(edges) == 1
+    assert edges[0]["node"]["isParticipant"] is None

@@ -1,11 +1,10 @@
-import warnings
-
 from rest_framework import response, viewsets
 from rest_framework.permissions import AllowAny
 from trench.views.authtoken import MFAAuthTokenViewSetMixin
 
 from baseapp_auth.rest_framework.mfa.mixins import MFAJWTLoginViewSetMixin
 
+from ..deprecation import warn_deprecated_endpoint
 from .helpers import redirect_if_user_has_expired_password
 from .serializers import LoginSerializer
 
@@ -20,12 +19,10 @@ class AuthTokenViewSet(BaseAuthViewSet):
     """
 
     @redirect_if_user_has_expired_password
-    def create(self, request, *args, **kwargs):
-        warnings.warn(
+    def create(self, request, *args, **kwargs) -> response.Response:
+        warn_deprecated_endpoint(
             "The /v1/auth/authtoken/login endpoint is deprecated for headless clients. "
-            "Use /v1/_allauth/app/v1/auth/login instead.",
-            DeprecationWarning,
-            stacklevel=2,
+            "Use /v1/_allauth/app/v1/auth/login instead."
         )
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -37,7 +34,7 @@ class MfaAuthTokenViewSet(BaseAuthViewSet, MFAAuthTokenViewSetMixin):
     permission_classes = (AllowAny,)
 
     @redirect_if_user_has_expired_password
-    def create(self, request, *args, **kwargs):
+    def create(self, request, *args, **kwargs) -> response.Response:
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         return self.first_step_response(serializer.user)
@@ -47,7 +44,7 @@ class MfaJwtViewSet(BaseAuthViewSet, MFAJWTLoginViewSetMixin):
     permission_classes = (AllowAny,)
 
     @redirect_if_user_has_expired_password
-    def create(self, request, *args, **kwargs):
+    def create(self, request, *args, **kwargs) -> response.Response:
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         return self.first_step_response(serializer.user)

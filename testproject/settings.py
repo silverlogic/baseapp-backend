@@ -1,12 +1,10 @@
+import os
+
 from celery.schedules import crontab
 from django.utils.translation import gettext_lazy as _
 
 from baseapp_auth.settings import *  # noqa
-from baseapp_auth.settings import (
-    ALLAUTH_AUTHENTICATION_BACKENDS,
-    ALLAUTH_HEADLESS_INSTALLED_APPS,
-    ALLAUTH_HEADLESS_MIDDLEWARE,
-)
+from baseapp_core.plugins import plugin_registry
 from baseapp_core.tests.settings import *  # noqa
 from baseapp_wagtail.settings import *  # noqa
 from baseapp_wagtail.settings import (
@@ -17,21 +15,20 @@ from baseapp_wagtail.settings import (
 
 # Application definition
 INSTALLED_APPS += [
-    *ALLAUTH_HEADLESS_INSTALLED_APPS,
     "channels",
     "graphene_django",
-    "notifications",
-    "push_notifications",
     "django_quill",
     "social_django",
     "rest_social_auth",
     "trench",
     "rest_framework_simplejwt",
+    "push_notifications",
     "baseapp_profiles",
     "baseapp_reactions",
     "baseapp_reports",
     "baseapp_pages",
     "baseapp_comments",
+    "baseapp_mentions",
     "baseapp_auth",
     "baseapp_referrals",
     "baseapp_follows",
@@ -47,13 +44,20 @@ INSTALLED_APPS += [
     "baseapp_e2e",
     "baseapp_social_auth",
     "baseapp_social_auth.cache",
-    "testproject.users",
     "baseapp.content_feed",
+    "baseapp.files",
+    "baseapp_pdf",
+    "baseapp_api_key",
+    *WAGTAIL_INSTALLED_APPS,
+    *WAGTAIL_INSTALLED_INTERNAL_APPS,
+    "testproject.users",
     "testproject.testapp",
+    "testproject.plugin_test_app",
     "testproject.comments",
     "testproject.profiles",
     "testproject.reactions",
     "testproject.content_feed",
+    "testproject.files",
     "testproject.follows",
     "testproject.blocks",
     "testproject.base",
@@ -62,25 +66,43 @@ INSTALLED_APPS += [
     "testproject.reports",
     "testproject.pages",
     "testproject.organizations",
-    "testproject.chats",
-    *WAGTAIL_INSTALLED_INTERNAL_APPS,
-    *WAGTAIL_INSTALLED_APPS,
+    "testproject.payments",
+    "testproject.referrals",
+    "testproject.notifications",
+    "testproject.social.chats",
+    "testproject.social.mentions",
     "baseapp_wagtail.tests",
-    "baseapp_pdf",
-    "baseapp_api_key",
 ]
 
-MIDDLEWARE.remove("baseapp_core.middleware.HistoryMiddleware")
+# N+1 scan (baseapp_core.n_plus_one): off in a normal run and in CI, where the gate is the
+# query-count tests. NPLUSONE_REPORT=1 turns it on: an "N+1 report (zeal)" section at the end of
+# the run lists each N+1 with its hits and tests, and nothing fails. See baseapp_core/README.md.
+if os.environ.get("NPLUSONE_REPORT") == "1":
+    INSTALLED_APPS += ["zeal", "baseapp_core.n_plus_one"]
+    MIDDLEWARE = ["zeal.middleware.zeal_middleware"] + MIDDLEWARE
+    ZEAL_RAISE = False
+
+plugin_registry.load_from_installed_apps(installed_apps=INSTALLED_APPS)
+
+INSTALLED_APPS += plugin_registry.get("INSTALLED_APPS")
+
 MIDDLEWARE += [
-    *ALLAUTH_HEADLESS_MIDDLEWARE,
-    "baseapp_profiles.middleware.CurrentProfileMiddleware",
+    # Slotted: use get("MIDDLEWARE", "slot_name") for explicit order; if plugin disabled, [].
+    *plugin_registry.get("MIDDLEWARE", "baseapp_auth"),
+    *plugin_registry.get("MIDDLEWARE", "baseapp_profiles"),
     "baseapp_core.middleware.HistoryMiddleware",
     *WAGTAIL_MIDDLEWARE,
 ]
 
 GRAPHENE["MIDDLEWARE"] = (
-    "baseapp_profiles.graphql.middleware.CurrentProfileMiddleware",
-) + GRAPHENE["MIDDLEWARE"]
+    (
+        # Slotted: use get("GRAPHENE__MIDDLEWARE", "slot_name") for explicit order; if plugin disabled, [].
+        *plugin_registry.get("GRAPHENE__MIDDLEWARE", "baseapp_profiles"),
+    )
+    + GRAPHENE["MIDDLEWARE"]
+    # Last entry runs first: allauth tokens, falling back to SimpleJWT (baseapp_auth.settings).
+    + (GRAPHQL_JWT_AUTHENTICATION_MIDDLEWARE,)
+)
 
 ROOT_URLCONF = "testproject.urls"
 
@@ -89,6 +111,14 @@ AUTH_USER_MODEL = "users.User"
 
 LANGUAGE_CODE = "en"
 LANGUAGES = [("en", _("English")), ("es", _("Spanish")), ("pt", _("Portuguese"))]
+
+# Defaults for `makemessages` when run inside a package directory (scripts/i18n/makemessages.sh).
+BA_MAKEMESSAGES_DEFAULTS = {
+    "extensions": ["html", "txt", "py", "j2"],
+    "ignore_patterns": ["tests", "migrations"],
+    "add_location": "file",
+    "no_obsolete": True,
+}
 
 # Celery
 CELERY_BROKER_URL = "memory:///"
@@ -121,20 +151,23 @@ CLOUDFLARE_VIDEO_AUTOMATIC_TRIM = True
 CLOUDFLARE_VIDEO_TRIM_DURATION_SECONDS = 10
 
 AUTHENTICATION_BACKENDS = [
-    *ALLAUTH_AUTHENTICATION_BACKENDS,
+    # Slotted: use get("AUTHENTICATION_BACKENDS", "slot_name") for explicit order; if plugin disabled, [].
+    *plugin_registry.get("AUTHENTICATION_BACKENDS", "baseapp_auth"),
     "django.contrib.auth.backends.ModelBackend",
     "baseapp_auth.permissions.UsersPermissionsBackend",
-    "baseapp_profiles.permissions.ProfilesPermissionsBackend",
-    "baseapp_comments.permissions.CommentsPermissionsBackend",
-    "baseapp.activity_log.permissions.ActivityLogPermissionsBackend",
-    "baseapp_reactions.permissions.ReactionsPermissionsBackend",
-    "baseapp_reports.permissions.ReportsPermissionsBackend",
-    "baseapp_ratings.permissions.RatingsPermissionsBackend",
-    "baseapp_follows.permissions.FollowsPermissionsBackend",
-    "baseapp_blocks.permissions.BlocksPermissionsBackend",
-    "baseapp_pages.permissions.PagesPermissionsBackend",
-    "baseapp_organizations.permissions.OrganizationsPermissionsBackend",
-    "baseapp_chats.permissions.ChatsPermissionsBackend",
+    *plugin_registry.get("AUTHENTICATION_BACKENDS", "baseapp_pages"),
+    *plugin_registry.get("AUTHENTICATION_BACKENDS", "baseapp_profiles"),
+    *plugin_registry.get("AUTHENTICATION_BACKENDS", "baseapp_comments"),
+    *plugin_registry.get("AUTHENTICATION_BACKENDS", "baseapp.activity_log"),
+    *plugin_registry.get("AUTHENTICATION_BACKENDS", "baseapp_reactions"),
+    *plugin_registry.get("AUTHENTICATION_BACKENDS", "baseapp_reports"),
+    *plugin_registry.get("AUTHENTICATION_BACKENDS", "baseapp_ratings"),
+    *plugin_registry.get("AUTHENTICATION_BACKENDS", "baseapp_follows"),
+    *plugin_registry.get("AUTHENTICATION_BACKENDS", "baseapp_blocks"),
+    *plugin_registry.get("AUTHENTICATION_BACKENDS", "baseapp_chats"),
+    *plugin_registry.get("AUTHENTICATION_BACKENDS", "baseapp_organizations"),
+    *plugin_registry.get("AUTHENTICATION_BACKENDS", "baseapp_files"),
+    *plugin_registry.get("AUTHENTICATION_BACKENDS", "baseapp_payments"),
 ]
 
 ADMIN_TIME_ZONE = "UTC"
@@ -166,11 +199,10 @@ CONSTANCE_CONFIG = OrderedDict(
         ),
         (
             "STRIPE_CUSTOMER_ENTITY_MODEL",
-            ("profiles.Profile", "The model to use for the Stripe customer entity."),
-        ),
-        (
-            "ENABLE_PUBLIC_ID_LOGIC",
-            (True, "Enable public ID logic."),
+            (
+                "profiles.Profile",
+                "The model used to link the Stripe customer entity. It must have an target field that point to an entity with an email field, or have an email field itself.",
+            ),
         ),
         (
             "ANONYMIZE_TASK_DELAY_DAYS",
@@ -181,6 +213,7 @@ CONSTANCE_CONFIG = OrderedDict(
             (False, "Whether to send anonymize/delete user notification emails to superusers"),
         ),
     ]
+    + plugin_registry.get_all_constance_config(),
 )
 
 # Stripe
@@ -193,9 +226,12 @@ BASEAPP_PROFILES_PROFILEUSERROLE_MODEL = "profiles.ProfileUserRole"
 
 # Reactions
 BASEAPP_REACTIONS_REACTION_MODEL = "reactions.Reaction"
+BASEAPP_REACTIONS_REACTABLEMETADATA_MODEL = "reactions.ReactableMetadata"
+BASEAPP_REACTIONS_ENABLE_NOTIFICATIONS = False
 
 # Comments
 BASEAPP_COMMENTS_COMMENT_MODEL = "comments.Comment"
+BASEAPP_COMMENTS_COMMENTABLEMETADATA_MODEL = "comments.CommentableMetadata"
 
 # Content Feed
 BASEAPP_CONTENT_FEED_CONTENTPOST_MODEL = "content_feed.ContentPost"
@@ -203,16 +239,20 @@ BASEAPP_CONTENT_FEED_CONTENTPOSTIMAGE_MODEL = "content_feed.ContentPostImage"
 
 # Follows
 BASEAPP_FOLLOWS_FOLLOW_MODEL = "follows.Follow"
+BASEAPP_FOLLOWS_FOLLOWABLEMETADATA_MODEL = "follows.FollowableMetadata"
 
 # Blocks
 BASEAPP_BLOCKS_BLOCK_MODEL = "blocks.Block"
+BASEAPP_BLOCKS_BLOCKABLEMETADATA_MODEL = "blocks.BlockableMetadata"
 
 # Ratings
 BASEAPP_RATINGS_RATE_MODEL = "ratings.Rate"
+BASEAPP_RATINGS_RATABLEMETADATA_MODEL = "ratings.RatableMetadata"
 
 # Reports
 BASEAPP_REPORTS_REPORT_MODEL = "reports.Report"
 BASEAPP_REPORTS_REPORTTYPE_MODEL = "reports.ReportType"
+BASEAPP_REPORTS_REPORTABLEMETADATA_MODEL = "reports.ReportableMetadata"
 
 # Pages
 BASEAPP_PAGES_PAGE_MODEL = "pages.Page"
@@ -221,30 +261,33 @@ BASEAPP_PAGES_PAGE_MODEL = "pages.Page"
 BASEAPP_ORGANIZATIONS_ORGANIZATION_MODEL = "organizations.Organization"
 
 # Chats
-BASEAPP_CHATS_CHATROOM_MODEL = "chats.ChatRoom"
-BASEAPP_CHATS_CHATROOMPARTICIPANT_MODEL = "chats.ChatRoomParticipant"
-BASEAPP_CHATS_UNREADMESSAGECOUNT_MODEL = "chats.UnreadMessageCount"
-BASEAPP_CHATS_MESSAGE_MODEL = "chats.Message"
-BASEAPP_CHATS_MESSAGESTATUS_MODEL = "chats.MessageStatus"
+BASEAPP_CHATS_CHATROOM_MODEL = "social_chats.ChatRoom"
+BASEAPP_CHATS_CHATROOMPARTICIPANT_MODEL = "social_chats.ChatRoomParticipant"
+BASEAPP_CHATS_UNREADMESSAGECOUNT_MODEL = "social_chats.UnreadMessageCount"
+BASEAPP_CHATS_MESSAGE_MODEL = "social_chats.Message"
+BASEAPP_CHATS_MESSAGESTATUS_MODEL = "social_chats.MessageStatus"
+
+# Files
+BASEAPP_FILES_FILE_MODEL = "files.File"
+BASEAPP_FILES_FILETARGET_MODEL = "files.FileTarget"
 
 # Notifications
-NOTIFICATIONS_NOTIFICATION_MODEL = "baseapp_notifications.Notification"
-BASEAPP_COMMENTS_ENABLE_NOTIFICATIONS = False
-BASEAPP_REACTIONS_ENABLE_NOTIFICATIONS = False
+NOTIFICATIONS_NOTIFICATION_MODEL = "notifications.Notification"
+BASEAPP_NOTIFICATIONS_NOTIFICATIONSETTING_MODEL = "notifications.NotificationSetting"
 
-# API Key
-BA_API_KEY_REQUEST_HEADER = env("BA_API_KEY_REQUEST_HEADER", default="HTTP_API_KEY")
-BA_API_KEY_ENCRYPTION_KEY = env("BA_API_KEY_ENCRYPTION_KEY", default=None)
+# Payments
+BASEAPP_PAYMENTS_CUSTOMER_MODEL = "payments.Customer"
+BASEAPP_PAYMENTS_SUBSCRIPTION_MODEL = "payments.Subscription"
+
+# Referrals
+BASEAPP_REFERRALS_USERREFERRAL_MODEL = "referrals.UserReferral"
+
+# Mentions
+BASEAPP_MENTIONS_MENTION_MODEL = "social_mentions.Mention"
 
 # Graphene query optimizer
 GRAPHQL_QUERY_OPTIMIZER = {
     "ALLOW_CONNECTION_AS_DEFAULT_NESTED_TO_MANY_FIELD": True,
-}
-
-# End-to-end tests
-E2E = {
-    "ENABLED": True,
-    "SCRIPTS_PACKAGE": "testproject.e2e.scripts",
 }
 
 # Social auth
@@ -293,22 +336,32 @@ if SOCIAL_AUTH_GOOGLE_OAUTH2_KEY and SOCIAL_AUTH_GOOGLE_OAUTH2_SECRET:
     AUTHENTICATION_BACKENDS.append("social_core.backends.google.GoogleOAuth2")
 
 
+# Swagger docs (drf-spectacular)
+PUBLISH_SWAGGER_DOC = env("PUBLISH_SWAGGER_DOC", default=True, required=False)
+
+if PUBLISH_SWAGGER_DOC:
+    INSTALLED_APPS += ["drf_spectacular"]
+    REST_FRAMEWORK["DEFAULT_SCHEMA_CLASS"] = "drf_spectacular.openapi.AutoSchema"
+
 # Sites
 FRONT_CONFIRM_EMAIL_URL = FRONT_URL + "/confirm-email/{id}/{token}"
 FRONT_FORGOT_PASSWORD_URL = FRONT_URL + "/forgot-password/{token}"
 FRONT_CHANGE_EMAIL_CONFIRM_URL = FRONT_URL + "/change-email/{id}/{token}"
 FRONT_CHANGE_EMAIL_VERIFY_URL = FRONT_URL + "/change-email-verify/{id}/{token}"
 FRONT_CHANGE_EXPIRED_PASSWORD_URL = FRONT_URL + "/change-expired-password/{token}"
+FRONT_ACCEPT_INVITATION_URL = FRONT_URL + "/accept-invitation/{token}"
 
 # IOS Deep Links
 IOS_CONFIRM_EMAIL_DEEP_LINK = False
 IOS_FORGOT_PASSWORD_DEEP_LINK = False
 IOS_CHANGE_EMAIL_DEEP_LINK = False
+IOS_ACCEPT_INVITATION_DEEP_LINK = False
 
 # Android Deep Links
 ANDROID_CONFIRM_EMAIL_DEEP_LINK = False
 ANDROID_FORGOT_PASSWORD_DEEP_LINK = False
 ANDROID_CHANGE_EMAIL_DEEP_LINK = False
+ANDROID_ACCEPT_INVITATION_DEEP_LINK = False
 
 # Phone Numbers
 PHONENUMBER_DB_FORMAT = "E164"
@@ -333,17 +386,24 @@ HEADLESS_FRONTEND_URLS = {
     "account_signup": FRONT_URL + "/signup",
 }
 
-# Rest Framework
-REST_FRAMEWORK = {
-    "DEFAULT_AUTHENTICATION_CLASSES": (
-        "allauth.headless.contrib.rest_framework.authentication.JWTTokenAuthentication",
-        "rest_framework.authentication.SessionAuthentication",
-        "baseapp_api_key.rest_framework.authentication.APIKeyAuthentication",
-    ),
-    "DEFAULT_PAGINATION_CLASS": "baseapp_core.rest_framework.pagination.DefaultPageNumberPagination",
-    "PAGE_SIZE": 30,
-    "DEFAULT_VERSIONING_CLASS": "rest_framework.versioning.NamespaceVersioning",
-    "ORDERING_PARAM": "order_by",
-    "SEARCH_PARAM": "q",
-    "TEST_REQUEST_DEFAULT_FORMAT": "json",
+# Rest Framework: allauth headless JWT first; SimpleJWT, authtoken, session and API key keep working.
+REST_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"] = (
+    "baseapp_auth.rest_framework.authentication.AllAuthJWTTokenAuthentication",
+    *REST_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"],
+)
+
+# Register the extra settings from the BaseApp apps
+plugin_settings = plugin_registry.get_all_django_extra_settings()
+for key, value in plugin_settings.items():
+    if key not in globals():
+        globals()[key] = value
+
+# Anything after this line will override the plugin settings, so you can customize them.
+
+E2E = {
+    "ENABLED": True,
+    "SCRIPTS_PACKAGE": "testproject.e2e.scripts",
 }
+
+# Comments
+BASEAPP_COMMENTS_ENABLE_NOTIFICATIONS = False

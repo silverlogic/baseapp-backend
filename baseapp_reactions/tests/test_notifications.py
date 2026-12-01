@@ -15,7 +15,7 @@ Reaction = swapper.load_model("baseapp_reactions", "Reaction")
 Notification = swapper.load_model("notifications", "Notification")
 
 
-def test_user_receives_notification_when_reaction_is_created(graphql_client):
+def test_user_receives_notification_when_reaction_is_created(graphql_client) -> None:
     user = UserFactory()
     target = CommentFactory(user=user)
 
@@ -26,3 +26,39 @@ def test_user_receives_notification_when_reaction_is_created(graphql_client):
             reaction = ReactionFactory(target=target)
             assert mock.called
             assert mock.call_args.args == (reaction.pk, user.id)
+
+
+def test_reaction_created_notification_sends_email_by_default(
+    outbox, django_capture_on_commit_callbacks
+) -> None:
+    user = UserFactory()
+    target = CommentFactory(user=user)
+
+    with override_settings(
+        BASEAPP_REACTIONS_ENABLE_NOTIFICATIONS=True,
+        BASEAPP_REACTIONS_NOTIFICATION_CREATED_EMAIL=True,
+    ):
+        with django_capture_on_commit_callbacks(execute=True):
+            ReactionFactory(target=target)
+
+    assert len(outbox) == 1
+    assert outbox[0].to == [user.email]
+    assert Notification.objects.filter(recipient=user, verb="REACTIONS.REACTION_CREATED").exists()
+
+
+def test_reaction_created_notification_skips_email_when_disabled(
+    outbox, django_capture_on_commit_callbacks
+) -> None:
+    user = UserFactory()
+    target = CommentFactory(user=user)
+
+    with override_settings(
+        BASEAPP_REACTIONS_ENABLE_NOTIFICATIONS=True,
+        BASEAPP_REACTIONS_NOTIFICATION_CREATED_EMAIL=False,
+    ):
+        with django_capture_on_commit_callbacks(execute=True):
+            ReactionFactory(target=target)
+
+    assert len(outbox) == 0
+    # The in-app notification is unaffected — only the email is suppressed.
+    assert Notification.objects.filter(recipient=user, verb="REACTIONS.REACTION_CREATED").exists()

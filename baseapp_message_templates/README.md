@@ -1,11 +1,126 @@
+# BaseApp Message Templates
 
-# BaseApp Message Templates - Django
+Reusable app for admin-managed email and SMS templates: edit content in the Django admin (Prose or CKEditor), render it through Jinja2, and send via SendGrid (template id or dynamic) or plain custom HTML.
 
-This app provides the integration of custom e-mail and sms template configuration with The SilverLogic's [BaseApp](https://bitbucket.org/silverlogic/baseapp-django-v2).
+`baseapp_message_templates` follows the [plugin architecture](../baseapp_core/plugins/README.md): it registers itself as a plugin so it participates in `INSTALLED_APPS` aggregation. It contributes no auth backends, GraphQL roots, or URLs, and its models (`EmailTemplate`, `Attachment`, `SmsTemplate`) are **concrete** (not swappable) — the package ships their migrations, so there's nothing to subclass.
 
-## How to install:
+## How to install
 
 Install the package with `pip install baseapp-backend[messagetemplates]`.
+
+If you want to develop, [install using this other guide](#how-to-develop).
+
+## How to setup
+
+1. Add `baseapp_message_templates` to `INSTALLED_APPS` and run `./manage.py migrate`:
+
+```python
+INSTALLED_APPS = [
+    # ...
+    "baseapp_message_templates",
+    # ...
+]
+```
+
+2. Configure the admin editor, Jinja2 `TEMPLATES`, and (optionally) SendGrid — see the sections below.
+
+## Choose the editor (Prose or CKEditor)
+
+By default the admin uses **django-prose-editor**. You can switch to **CKEditor**
+by setting a Django setting and adding the app.
+
+```py
+# settings.py
+MESSAGE_TEMPLATES_EDITOR = "prose"  # or "ckeditor"
+
+# Only required if you choose CKEditor:
+INSTALLED_APPS += ["ckeditor"]
+```
+
+### Prose editor requirements (admin)
+
+`django-prose-editor` uses importmaps for its JavaScript. Since
+`django-js-asset` 4.0 the widget carries its own `ImportMap` in its `Media`,
+which `js_asset.Media` merges and renders automatically. No context processor
+and no template override are required.
+
+Do not add `js_asset.context_processors.importmap` to `context_processors`:
+that module was removed in `django-js-asset` 4.0 and referencing it raises
+`ModuleNotFoundError` on every Django-template render, including
+`/admin/login/`.
+
+### Sanitization (recommended)
+
+Prose sanitization is generated from your enabled extensions and runs on save.
+That means HTML tags/attributes not covered by your extensions can be stripped.
+Configure these in settings:
+
+```py
+PROSE_EDITOR_EXTENSIONS = {
+    "Bold": True,
+    "Italic": True,
+    "BulletList": True,
+    "ListItem": True,
+    "Link": {"protocols": ["http", "https", "mailto"]},
+    # ...
+}
+PROSE_EDITOR_SANITIZE = True
+```
+
+Docs:
+- https://django-prose-editor.readthedocs.io/en/latest/configuration.html
+- https://django-prose-editor.readthedocs.io/en/stable/sanitization.html
+
+### Images (Prose ImageDialog)
+
+CKEditor includes a built-in image dialog. Prose does **not** ship an image
+dialog by default, so this package includes a small custom image extension
+(`ImageDialog`) that adds an image button to the toolbar.
+
+**How to use it**
+
+1. Ensure Prose is the selected editor:
+   ```py
+   MESSAGE_TEMPLATES_EDITOR = "prose"
+   ```
+2. Make sure the extension is enabled:
+   ```py
+   PROSE_EDITOR_EXTENSIONS = {
+       # ...
+       "ImageDialog": True,
+   }
+   ```
+3. Make sure the custom extension JS is registered:
+   ```py
+   DJANGO_PROSE_EDITOR_EXTENSIONS = [
+       {
+           "js": ["baseapp_message_templates/prose/image_dialog.js"],
+           "extensions": {
+                "ImageDialog": html_tags(
+                    tags=["img"],
+                    attributes={
+                        "img": [
+                            "src",
+                            "alt",
+                            "title",
+                            # ...
+                        ]
+                    }
+                )
+            },
+       },
+   ]
+   ```
+
+**Sanitization**
+
+The `ImageDialog` extension also adds a sanitization allowlist for common
+`<img>` attributes. If you need extra attributes, update the allowlist in
+`DJANGO_PROSE_EDITOR_EXTENSIONS`.
+
+- https://django-prose-editor.readthedocs.io/en/latest/configuration.html
+- https://django-prose-editor.readthedocs.io/en/latest/custom_extensions.html
+
 
 ## Configure template settings
 
@@ -181,7 +296,9 @@ If you aren't using SendGrid and instead wish to provide your custom HTML conten
 
 ### Adding HTML content via Django Admin
 
-When adding HTML content to a template through the Django Admin, the "source" option must be selected in the text field.
+When adding HTML content to a template through the Django Admin, the "source"
+option must be selected in the text field (CKEditor only). With Prose, the
+`HTML` extension enables editing raw HTML.
 
 ![enter image description here](https://i.ibb.co/3yCBRy3/Screen-Shot-2023-06-12-at-12-48-17-PM.png)
 
@@ -295,3 +412,7 @@ context = {"some_variable": "some_value"}
 
 message = get_sms_message("First Template", context)
 ```
+
+## How to develop
+
+General development instructions can be found in the [main README](../README.md#how-to-develop).

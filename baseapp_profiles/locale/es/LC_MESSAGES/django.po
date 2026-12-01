@@ -1,0 +1,472 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the PACKAGE package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-11-27 02:12+0000\n"
+"PO-Revision-Date: 2026-10-12 16:00+0000\n"
+"Last-Translator: BaseApp i18n <dev@tsl.io>\n"
+"Language-Team: Spanish\n"
+"Language: es\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=n == 1 ? 0 : n != 0 && n % 1000000 == 0 ? "
+"1 : 2;\n"
+
+#: apps.py
+msgid "BaseApp Profiles"
+msgstr "BaseApp Perfiles"
+
+#: graphql/mutations/invitations.py graphql/mutations/profiles.py
+#: graphql/mutations/roles.py
+msgid "You don't have permission to perform this action"
+msgstr "No tienes permiso para realizar esta acción"
+
+#: graphql/mutations/invitations.py
+msgid "Invitation not found"
+msgstr "Invitación no encontrada"
+
+#: graphql/mutations/invitations.py graphql/mutations/profiles.py
+#: graphql/mutations/roles.py
+msgid "Profile not found"
+msgstr "Perfil no encontrado"
+
+#: graphql/mutations/profiles.py
+msgid "Username must be at least 8 characters long."
+msgstr "El nombre de usuario debe tener al menos 8 caracteres."
+
+#: graphql/mutations/profiles.py
+msgid "Username can only contain letters and numbers."
+msgstr "El nombre de usuario solo puede contener letras y números."
+
+#: graphql/mutations/profiles.py
+#, python-format
+msgid "Username already in use, suggested username: %(suggested_username)s"
+msgstr ""
+"Nombre de usuario ya en uso, nombre de usuario sugerido: "
+"%(suggested_username)s"
+
+#: graphql/mutations/roles.py
+msgid "User not found"
+msgstr "Usuario no encontrado"
+
+#: graphql/mutations/roles.py
+msgid "Role is required"
+msgstr "El rol es obligatorio"
+
+#: graphql/mutations/roles.py services/members.py
+msgid "Role not found"
+msgstr "Rol no encontrado"
+
+#: graphql/mutations/roles.py
+msgid "User role not found"
+msgstr "Rol de usuario no encontrado"
+
+#: models.py
+msgid "public"
+msgstr "público"
+
+#: models.py
+msgid "private"
+msgstr "privado"
+
+#: models.py
+msgid "name"
+msgstr "nombre"
+
+#: models.py
+msgid "image"
+msgstr "imagen"
+
+#: models.py
+msgid "banner image"
+msgstr "imagen de banner"
+
+#: models.py
+msgid "biography"
+msgstr "biografía"
+
+#: models.py
+msgid "status"
+msgstr "estado"
+
+#: models.py
+msgid "owner"
+msgstr "propietario"
+
+#: models.py
+msgid "target content type"
+msgstr "tipo de contenido del objetivo"
+
+#: models.py
+msgid "target object id"
+msgstr "id del objeto objetivo"
+
+#: models.py
+msgid "target"
+msgstr "objetivo"
+
+#: models.py
+msgid "can use profile"
+msgstr "puede usar el perfil"
+
+#: models.py
+msgid "can view the invitations of any profile"
+msgstr "puede ver las invitaciones de cualquier perfil"
+
+#: models.py
+msgid "can remove or demote the last admin of a profile"
+msgstr "puede quitar o degradar al último administrador de un perfil"
+
+#: models.py
+msgid "profile"
+msgstr "perfil"
+
+#: models.py
+msgid "profiles"
+msgstr "perfiles"
+
+#: models.py
+msgid "admin"
+msgstr "administrador"
+
+#: models.py
+msgid "manager"
+msgstr "gestor"
+
+#: models.py
+msgid "active"
+msgstr "activo"
+
+#: models.py
+msgid "pending"
+msgstr "pendiente"
+
+#: models.py
+msgid "inactive"
+msgstr "inactivo"
+
+#: models.py
+msgid "declined"
+msgstr "rechazado"
+
+#: models.py
+msgid "expired"
+msgstr "expirado"
+
+#: models.py
+msgid "cancelled"
+msgstr "cancelado"
+
+#: models.py
+msgid "user"
+msgstr "usuario"
+
+#: models.py
+msgid "email"
+msgstr "correo electrónico"
+
+#: models.py
+msgid "role"
+msgstr "rol"
+
+#: models.py
+msgid "invited email"
+msgstr "correo electrónico invitado"
+
+#: models.py
+msgid "Email address invitation was sent to (for pending invitations)"
+msgstr ""
+"Dirección de correo electrónico a la que se envió la invitación (para "
+"invitaciones pendientes)"
+
+#: models.py
+msgid "invitation token"
+msgstr "token de invitación"
+
+#: models.py
+msgid "Unique token for accepting invitation"
+msgstr "Token único para aceptar la invitación"
+
+#: models.py
+msgid "invited at"
+msgstr "invitado el"
+
+#: models.py
+msgid "When the invitation was sent"
+msgstr "Cuándo se envió la invitación"
+
+#: models.py
+msgid "invitation expires at"
+msgstr "la invitación expira el"
+
+#: models.py
+msgid "When the invitation expires"
+msgstr "Cuándo expira la invitación"
+
+#: models.py
+msgid "responded at"
+msgstr "respondido el"
+
+#: models.py
+msgid "When the user accepted or declined"
+msgstr "Cuándo el usuario aceptó o rechazó"
+
+#: models.py
+msgid "invited first name"
+msgstr "nombre del invitado"
+
+#: models.py
+msgid "invited last name"
+msgstr "apellido del invitado"
+
+#: models.py
+msgid "message"
+msgstr "mensaje"
+
+#: models.py
+msgid "Personal note from the inviter, included in the invitation email"
+msgstr "Nota personal de quien invita, incluida en el correo de invitación"
+
+#: models.py
+msgid "invited by"
+msgstr "invitado por"
+
+#: models.py
+msgid "sent count"
+msgstr "número de envíos"
+
+#: models.py
+msgid "How many times the invitation email has been sent"
+msgstr "Cuántas veces se ha enviado el correo de invitación"
+
+#: models.py
+msgid "last sent at"
+msgstr "último envío"
+
+#: models.py
+msgid "When the invitation email was last sent"
+msgstr "Cuándo se envió por última vez el correo de invitación"
+
+#: models.py
+msgid "deactivated at"
+msgstr "desactivado el"
+
+#: models.py
+msgid "When the membership was deactivated or the invitation cancelled"
+msgstr "Cuándo se desactivó la membresía o se canceló la invitación"
+
+#: models.py
+msgid "deactivated by"
+msgstr "desactivado por"
+
+#: models.py
+msgid "profile user role"
+msgstr "rol de usuario del perfil"
+
+#: models.py
+msgid "profile user roles"
+msgstr "roles de usuario del perfil"
+
+#: rest_framework/memberships/permissions.py
+msgid "Choose a profile you belong to with the Current-Profile header."
+msgstr "Elige un perfil al que pertenezcas con el encabezado Current-Profile."
+
+#: rest_framework/memberships/serializers.py services/members.py
+msgid "Invalid role type"
+msgstr "Tipo de rol inválido"
+
+#: rest_framework/memberships/serializers.py services/invitations.py
+msgid "At least one email is required"
+msgstr "Se requiere al menos un correo electrónico"
+
+#: rest_framework/memberships/views.py services/invitations.py
+msgid "Invalid invitation token"
+msgstr "Token de invitación inválido"
+
+#: services/invitations.py
+#, python-format
+msgid "Names can have at most %(limit)d characters"
+msgstr "Los nombres pueden tener como máximo %(limit)d caracteres"
+
+#: services/invitations.py
+#, python-format
+msgid "%(email)s is already a member of this profile"
+msgstr "%(email)s ya es miembro de este perfil"
+
+#: services/invitations.py
+#, python-format
+msgid "An invitation has already been sent to %(email)s"
+msgstr "Ya se ha enviado una invitación a %(email)s"
+
+#: services/invitations.py
+#, python-format
+msgid "At most %(limit)d invitations can be sent at once"
+msgstr "Se pueden enviar como máximo %(limit)d invitaciones a la vez"
+
+#: services/invitations.py
+msgid "This invitation was sent moments ago. Try again later."
+msgstr ""
+"Esta invitación se envió hace un momento. Inténtalo de nuevo más tarde."
+
+#: services/invitations.py
+msgid "Can only resend expired or pending invitations"
+msgstr "Solo se pueden reenviar invitaciones expiradas o pendientes"
+
+#: services/invitations.py
+msgid ""
+"This member no longer uses the invited address. Invite their current one."
+msgstr ""
+"Este miembro ya no usa la dirección invitada. Invita a su dirección actual."
+
+#: services/invitations.py
+#, python-format
+msgid "%(email)s already has a membership or invitation on this profile"
+msgstr "%(email)s ya tiene una membresía o invitación en este perfil"
+
+#: services/invitations.py
+msgid "Can only send held invitations"
+msgstr "Solo se pueden enviar invitaciones retenidas"
+
+#: services/invitations.py
+msgid "Can only cancel pending invitations"
+msgstr "Solo se pueden cancelar invitaciones pendientes"
+
+#: services/invitations.py
+msgid "This invitation has expired"
+msgstr "Esta invitación ha expirado"
+
+#: services/invitations.py
+msgid "This invitation has been cancelled"
+msgstr "Esta invitación ha sido cancelada"
+
+#: services/invitations.py
+msgid "This invitation has already been responded to"
+msgstr "Esta invitación ya ha sido respondida"
+
+#: services/invitations.py
+msgid "This invitation was sent to a different user"
+msgstr "Esta invitación fue enviada a otro usuario"
+
+#: services/invitations.py
+msgid "The profile owner cannot accept an invitation to their own profile"
+msgstr ""
+"El propietario del perfil no puede aceptar una invitación a su propio perfil"
+
+#: services/invitations.py
+msgid "You are already a member of this profile"
+msgstr "Ya eres miembro de este perfil"
+
+#: services/invitations.py
+msgid "Signing up from an invitation is not enabled"
+msgstr "El registro desde una invitación no está habilitado"
+
+#: services/invitations.py
+msgid "This invitation was not sent to an email address"
+msgstr "Esta invitación no se envió a una dirección de correo electrónico"
+
+#: services/invitations.py
+msgid ""
+"An account already exists for this email. Sign in to accept the invitation."
+msgstr ""
+"Ya existe una cuenta con este correo electrónico. Inicia sesión para aceptar "
+"la invitación."
+
+#: services/invitations.py
+msgid "This account has been deactivated. Contact an administrator."
+msgstr "Esta cuenta ha sido desactivada. Contacta con un administrador."
+
+#: services/members.py
+msgid "A profile must keep at least one active admin"
+msgstr "Un perfil debe tener al menos un administrador activo"
+
+#: services/members.py
+msgid "The profile owner cannot be added as a member"
+msgstr "El propietario del perfil no puede ser agregado como miembro"
+
+#: services/members.py
+msgid "One or more of the selected users are already members of this profile"
+msgstr "Uno o más de los usuarios seleccionados ya son miembros de este perfil"
+
+#: services/members.py
+msgid "Unable to add the selected members"
+msgstr "No se pudieron agregar los miembros seleccionados"
+
+#: services/members.py
+msgid "Only active members can be deactivated"
+msgstr "Solo se pueden desactivar miembros activos"
+
+#: services/members.py
+msgid "Only deactivated members can be reactivated"
+msgstr "Solo se pueden reactivar miembros desactivados"
+
+#: templates/profiles/emails/invitation-body.html.j2
+#, python-format
+msgid "%(name)s, you've been invited!"
+msgstr "¡%(name)s, has recibido una invitación!"
+
+#: templates/profiles/emails/invitation-body.html.j2
+msgid "You've been invited!"
+msgstr "¡Te han invitado!"
+
+#: templates/profiles/emails/invitation-body.html.j2
+#, python-format
+msgid ""
+"%(inviter)s has invited you to join <strong>%(profile)s</strong> as a "
+"<strong>%(role)s</strong>."
+msgstr ""
+"%(inviter)s te ha invitado a unirte a <strong>%(profile)s</strong> como "
+"<strong>%(role)s</strong>."
+
+#: templates/profiles/emails/invitation-body.html.j2
+msgid "Accept Invitation"
+msgstr "Aceptar invitación"
+
+#: templates/profiles/emails/invitation-body.html.j2
+#: templates/profiles/emails/invitation-body.txt.j2
+#, python-format
+msgid "This invitation will expire on %(expiration)s."
+msgstr "Esta invitación expirará el %(expiration)s."
+
+#: templates/profiles/emails/invitation-body.html.j2
+msgid "Didn't expect this invitation?<br />"
+msgstr "¿No esperabas esta invitación?<br />"
+
+#: templates/profiles/emails/invitation-body.html.j2
+msgid "No worries, you can safely ignore this email."
+msgstr ""
+"No te preocupes, puedes ignorar este correo electrónico de forma segura."
+
+#: templates/profiles/emails/invitation-body.txt.j2
+#, python-format
+msgid "Hi %(name)s,"
+msgstr "Hola, %(name)s:"
+
+#: templates/profiles/emails/invitation-body.txt.j2
+msgid "Hi there,"
+msgstr "Hola,"
+
+#: templates/profiles/emails/invitation-body.txt.j2
+#, python-format
+msgid "%(inviter)s has invited you to join %(profile)s as a %(role)s."
+msgstr "%(inviter)s te ha invitado a unirte a %(profile)s como %(role)s."
+
+#: templates/profiles/emails/invitation-body.txt.j2
+msgid "Click the link below to accept:"
+msgstr "Haz clic en el siguiente enlace para aceptar:"
+
+#: templates/profiles/emails/invitation-body.txt.j2
+msgid "If you didn't expect this invitation, you can safely ignore this email."
+msgstr ""
+"Si no esperabas esta invitación, puedes ignorar este correo electrónico de "
+"forma segura."
+
+#: templates/profiles/emails/invitation-subject.txt.j2
+#, python-format
+msgid "You've been invited to join %(profile)s"
+msgstr "Te han invitado a unirte a %(profile)s"

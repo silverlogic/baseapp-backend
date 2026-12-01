@@ -1,10 +1,13 @@
+import zoneinfo
 from datetime import timedelta
+from typing import TYPE_CHECKING
 
 import swapper
 from constance import config
 from django.apps import apps
 from django.conf import settings
 from django.contrib.auth.models import AbstractBaseUser, PermissionsMixin
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import TextChoices
 from django.utils import timezone
@@ -12,12 +15,18 @@ from django.utils.translation import gettext_lazy as _
 from model_utils.models import TimeStampedModel
 from phonenumber_field.modelfields import PhoneNumberField
 
-from baseapp_core.models import CaseInsensitiveEmailField
+from baseapp_core.graphql.models import RelayModel
+from baseapp_core.models import CaseInsensitiveEmailField, DocumentIdMixin
 
 from .managers import UserManager
 
+if TYPE_CHECKING:
+    from django.db.models.fields.files import FieldFile
 
-def use_relay_model():
+    from baseapp_core.graphql import DjangoObjectType
+
+
+def use_relay_model() -> type:
     try:
         from baseapp_core.graphql.models import RelayModel
 
@@ -26,7 +35,7 @@ def use_relay_model():
         return object
 
 
-def use_profile_model():
+def use_profile_model() -> type[models.Model]:
     if apps.is_installed("baseapp_profiles"):
         from baseapp_profiles.models import ProfilableModel
 
@@ -40,32 +49,56 @@ def use_profile_model():
                 blank=True,
             )
 
+            profile_name_sql = "NEW.first_name || ' ' || NEW.last_name"
+            profile_owner_sql = "NEW.id"
+
             class Meta:
                 abstract = True
 
         return UserProfilableModel
-    return object
+
+    class NoProfileModel(models.Model):
+        class Meta:
+            abstract = True
+
+    return NoProfileModel
 
 
-class AbstractUser(PermissionsMixin, AbstractBaseUser, use_relay_model(), use_profile_model()):
-    email = CaseInsensitiveEmailField(unique=True, db_index=True)
-    is_email_verified = models.BooleanField(default=False)
+def validate_timezone(value: str) -> None:
+    """Reject values that aren't valid IANA timezone names (blank is allowed)."""
+    if value and value not in zoneinfo.available_timezones():
+        raise ValidationError(
+            _("%(value)s is not a valid IANA timezone name."),
+            params={"value": value},
+        )
+
+
+class AbstractUser(
+    use_profile_model(),
+    PermissionsMixin,
+    DocumentIdMixin,
+    RelayModel,
+    AbstractBaseUser,
+):
+    email = CaseInsensitiveEmailField(_("email"), unique=True, db_index=True)
+    is_email_verified = models.BooleanField(_("email verified"), default=False)
     date_joined = models.DateTimeField(_("date joined"), default=timezone.now)
     password_changed_date = models.DateTimeField(
         _("last date password was changed"), default=timezone.now
     )
 
     # Changing email
-    new_email = CaseInsensitiveEmailField(blank=True)
+    new_email = CaseInsensitiveEmailField(_("new email"), blank=True)
     is_new_email_confirmed = models.BooleanField(
+        _("new email confirmed"),
         default=False,
-        help_text="Has the user confirmed they want an email change?",
+        help_text=_("Has the user confirmed they want an email change?"),
     )
 
-    # Profile
-    first_name = models.CharField(max_length=100, blank=True)
-    last_name = models.CharField(max_length=100, blank=True)
-    phone_number = PhoneNumberField(blank=True, null=True, unique=True)
+    # Details
+    first_name = models.CharField(_("first name"), max_length=100, blank=True)
+    last_name = models.CharField(_("last name"), max_length=100, blank=True)
+    phone_number = PhoneNumberField(_("phone number"), blank=True, null=True, unique=True)
 
     is_active = models.BooleanField(
         _("active"),
@@ -84,7 +117,17 @@ class AbstractUser(PermissionsMixin, AbstractBaseUser, use_relay_model(), use_pr
 
     objects = UserManager()
 
-    preferred_language = models.CharField(max_length=9, choices=settings.LANGUAGES, default="en")
+    preferred_language = models.CharField(
+        _("preferred language"), max_length=9, choices=settings.LANGUAGES, default="en"
+    )
+    timezone = models.CharField(
+        _("timezone"),
+        max_length=64,
+        blank=True,
+        default="",
+        validators=[validate_timezone],
+        help_text=_("IANA timezone name used to display dates and times for this user."),
+    )
 
     USERNAME_FIELD = "email"
 
@@ -104,18 +147,20 @@ class AbstractUser(PermissionsMixin, AbstractBaseUser, use_relay_model(), use_pr
             ("view_user_is_new_email_confirmed", _("can view user's is_new_email_confirmed field")),
         ]
 
-    def __str__(self):
+    def __str__(self) -> str:
         return self.get_full_name()
 
-    def get_full_name(self):
+    def get_full_name(self) -> str:
         names = [self.first_name, self.last_name]
         full_name = " ".join([name for name in names if name]).strip()
         return full_name or self.email
 
     @property
-    def avatar(self):
+    def avatar(self) -> "FieldFile | None":
         # TODO: deprecate
-        return self.profile.image if self.profile_id else None
+        if profile := getattr(self, "profile", None):
+            return profile.image
+        return None
 
     @property
     def password_expired(self) -> bool:
@@ -130,19 +175,19 @@ class AbstractUser(PermissionsMixin, AbstractBaseUser, use_relay_model(), use_pr
         return timezone.now() >= expires_at
 
     @classmethod
-    def get_graphql_object_type(cls):
+    def get_graphql_object_type(cls) -> type["DjangoObjectType"]:
         from .graphql.object_types import UserObjectType
 
         return UserObjectType
 
-    def save(self, *args, **kwargs):
+    def save(self, *args, **kwargs) -> None:
         if hasattr(self, "tracker"):
             with self.tracker:
                 if self.tracker.has_changed("password"):
                     self.password_changed_date = timezone.now()
                 super().save(*args, **kwargs)
 
-    def anonymize_and_delete(self):
+    def anonymize_and_delete(self) -> None:
 
         from .rest_framework.users.tasks import anonymize_and_delete_user_task
 
@@ -155,34 +200,38 @@ class PasswordValidation(models.Model):
     class Validators(TextChoices):
         UserAttributeSimilarityValidator = (
             "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
-            "User Attribute Similarity",
+            _("User Attribute Similarity"),
         )
         MinimumLengthValidator = (
             "django.contrib.auth.password_validation.MinimumLengthValidator",
-            "Minimum Length",
+            _("Minimum Length"),
         )
         CommonPasswordValidator = (
             "django.contrib.auth.password_validation.CommonPasswordValidator",
-            "Common Password",
+            _("Common Password"),
         )
         NumericPasswordValidator = (
             "django.contrib.auth.password_validation.NumericPasswordValidator",
-            "Numeric Password",
+            _("Numeric Password"),
         )
         MustContainCapitalLetterValidator = (
             "baseapp_auth.password_validators.MustContainCapitalLetterValidator",
-            "Must Contain Capital Letter",
+            _("Must Contain Capital Letter"),
         )
         MustContainSpecialCharacterValidator = (
             "baseapp_auth.password_validators.MustContainSpecialCharacterValidator",
-            "Must Contain Special Character",
+            _("Must Contain Special Character"),
         )
 
-    name = models.CharField(max_length=255, choices=Validators.choices)
-    options = models.JSONField(null=True, blank=True)
-    is_active = models.BooleanField(default=True)
+    name = models.CharField(_("name"), max_length=255, choices=Validators.choices)
+    options = models.JSONField(_("options"), null=True, blank=True)
+    is_active = models.BooleanField(_("active"), default=True)
 
-    def __str__(self):
+    class Meta:
+        verbose_name = _("password validation")
+        verbose_name_plural = _("password validations")
+
+    def __str__(self) -> str:
         return self.name
 
 
@@ -191,10 +240,16 @@ class SuperuserUpdateLog(TimeStampedModel):
         settings.AUTH_USER_MODEL,
         related_name="superuser_assigner_logs",
         on_delete=models.CASCADE,
+        verbose_name=_("assigner"),
     )
     assignee = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         related_name="superuser_assignee_logs",
         on_delete=models.CASCADE,
+        verbose_name=_("assignee"),
     )
-    made_superuser = models.BooleanField()
+    made_superuser = models.BooleanField(_("made superuser"))
+
+    class Meta:
+        verbose_name = _("superuser update log")
+        verbose_name_plural = _("superuser update logs")

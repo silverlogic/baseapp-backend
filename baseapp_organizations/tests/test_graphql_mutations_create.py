@@ -17,9 +17,7 @@ ORGANIZATION_CREATE_GRAPHQL = """
                 node {
                     id
                     name
-                    image(width: 100, height: 100) {
-                        url
-                    }
+                    image(width: 100, height: 100)
                     urlPath {
                         path
                     }
@@ -34,7 +32,7 @@ ORGANIZATION_CREATE_GRAPHQL = """
 """
 
 
-def test_anon_cant_create_organization(graphql_client):
+def test_anon_cant_create_organization(graphql_client) -> None:
 
     response = graphql_client(
         ORGANIZATION_CREATE_GRAPHQL,
@@ -45,12 +43,14 @@ def test_anon_cant_create_organization(graphql_client):
     assert Organization.objects.count() == 0
 
 
-def test_user_can_create_organization(graphql_user_client):
-
-    graphql_user_client(
+def test_user_can_create_organization(graphql_user_client) -> None:
+    response = graphql_user_client(
         ORGANIZATION_CREATE_GRAPHQL,
         variables={"input": {"name": "my organization", "urlPath": "my-organization"}},
     )
+
+    content = response.json()
+    assert "errors" not in content
     organization = Organization.objects.get()
     assert organization.profile.name == "my organization"
     assert organization.profile.url_path.path == "/myorganization"

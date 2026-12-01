@@ -28,10 +28,17 @@ ALLAUTH_CORS_HEADERS = [
 ACCOUNT_USER_MODEL_USERNAME_FIELD = None
 ACCOUNT_SIGNUP_FIELDS = ["email*", "password1*", "password2*"]
 ACCOUNT_SIGNUP_FORM_CLASS = "baseapp_auth.allauth.account.forms.CustomAllauthSignupForm"
-ACCOUNT_AUTHENTICATION_METHOD = "email"
+ACCOUNT_LOGIN_METHODS = {"email"}
 ACCOUNT_EMAIL_VERIFICATION = "none"
 ACCOUNT_ADAPTER = "baseapp_auth.allauth.account.adapter.AccountAdapter"
 ACCOUNT_LOGIN_ON_PASSWORD_RESET = True
+
+# GraphQL auth wiring, read by the project's ASGI router and GRAPHENE["MIDDLEWARE"]
+# (see "GraphQL" in the README). The allauth classes also accept SimpleJWT tokens.
+GRAPHQL_WS_CONSUMER = "baseapp_auth.graphql.consumers.GraphqlWsAllAuthJWTAuthenticatedConsumer"
+GRAPHQL_JWT_AUTHENTICATION_MIDDLEWARE = (
+    "baseapp_auth.graphql.middlewares.AllauthJWTTokenAuthentication"
+)
 
 HEADLESS_TOKEN_STRATEGY = "baseapp_auth.tokens.AllAuthUserProfileJWTTokenStrategy"
 HEADLESS_JWT_PRIVATE_KEY = env("HEADLESS_JWT_PRIVATE_KEY")
@@ -91,3 +98,14 @@ PERMISSIONS_HIDE_APPS = []
 # Example:
 #     PERMISSIONS_HIDE_MODELS = ["auth.permission", "contenttypes.contenttype"]
 PERMISSIONS_HIDE_MODELS = []
+
+# Dotted path (or class) of the MFAPolicy subclass the MFA views ask before a method is deactivated
+# or made primary. The default allows every change. See "MFA policy" in the README.
+BASEAPP_AUTH_MFA_POLICY = "baseapp_auth.rest_framework.mfa.policy.MFAPolicy"
+
+# MFA views to use instead of the defaults, keyed by the names in
+# `baseapp_auth.rest_framework.mfa.views.DEFAULT_MFA_VIEWS`; values are classes or dotted paths.
+# Read once, when `baseapp_auth.rest_framework.urls.mfa` is imported.
+# Example:
+#     BASEAPP_AUTH_MFA_VIEWS = {"activate": "myproject.users.mfa.PhoneCheckingActivationView"}
+BASEAPP_AUTH_MFA_VIEWS = {}

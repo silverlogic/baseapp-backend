@@ -1,3 +1,4 @@
+import logging
 from math import floor
 from typing import Any, Dict
 
@@ -12,11 +13,13 @@ from django.utils.timezone import timedelta
 
 from baseapp_core.tokens import TokenGenerator
 
+logger = logging.getLogger(__name__)
+
 
 class ChangeEmailConfirmTokenGenerator(TokenGenerator):
     key_salt = "change-email"
 
-    def get_signing_value(self, user):
+    def get_signing_value(self, user) -> list[int | str | bool]:
         return [user.id, user.new_email, user.is_new_email_confirmed]
 
     @property
@@ -36,7 +39,7 @@ class ChangeEmailConfirmTokenGenerator(TokenGenerator):
 class ChangeEmailVerifyTokenGenerator(TokenGenerator):
     key_salt = "verify-email"
 
-    def get_signing_value(self, user):
+    def get_signing_value(self, user) -> list[int | str | bool]:
         return [user.id, user.new_email, user.is_new_email_confirmed]
 
     @property
@@ -56,7 +59,7 @@ class ChangeEmailVerifyTokenGenerator(TokenGenerator):
 class ConfirmEmailTokenGenerator(TokenGenerator):
     key_salt = "confirm_email"
 
-    def get_signing_value(self, user):
+    def get_signing_value(self, user) -> list[int | str]:
         return [user.pk, user.email]
 
     @property
@@ -76,7 +79,7 @@ class ConfirmEmailTokenGenerator(TokenGenerator):
 class PreAuthTokenGenerator(TokenGenerator):
     key_salt = "pre_auth_token"
 
-    def get_signing_value(self, user):
+    def get_signing_value(self, user) -> list[int | str]:
         return [user.pk, user.email]
 
     @property
@@ -94,7 +97,7 @@ class PreAuthTokenGenerator(TokenGenerator):
 class ChangeExpiredPasswordTokenGenerator(TokenGenerator):
     key_salt = "change_expired_password_token"
 
-    def get_signing_value(self, user):
+    def get_signing_value(self, user) -> list[int | str]:
         return [user.pk, user.email]
 
     @property
@@ -137,6 +140,9 @@ class AllAuthUserProfileJWTTokenStrategy(AllAuthJWTTokenStrategy):
             user_data = user_serializer_class(user).data
             payload.update(user_data)
         except Exception:
-            pass
+            # The token is still valid without the extra claims, so issue it rather than fail login.
+            logger.exception(
+                "Could not add HEADLESS_JWT_USER_SERIALIZER_CLASS data to the JWT payload"
+            )
 
         return payload

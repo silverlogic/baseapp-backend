@@ -1,7 +1,7 @@
 from .connections import CountedConnection  # noqa
 from .decorators import login_required, user_passes_test  # noqa
 from .errors import Errors, ErrorType  # noqa
-from .fields import File, ThumbnailField  # noqa
+from .fields import FileInterface, ThumbnailField, get_file_object_type  # noqa
 from .middlewares import (  # noqa
     JWTAuthentication,
     LogExceptionMiddleware,
@@ -23,5 +23,6 @@ from .utils import (  # noqa
     get_obj_relay_id,
     get_object_type_for_model,
     get_pk_from_relay_id,
+    resolve_document_content_object,
 )
 from .views import GraphQLView  # noqa

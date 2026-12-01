@@ -11,7 +11,7 @@ UserFactory = h.get_user_factory()
 pytestmark = pytest.mark.django_db
 
 
-def test_graphql_middleware_authenticates_user_on_first_call(django_user_client):
+def test_graphql_middleware_authenticates_user_on_first_call(django_user_client) -> None:
     middleware = AllauthJWTTokenAuthentication()
     mock_next = MagicMock(return_value="result")
 
@@ -38,7 +38,7 @@ def test_graphql_middleware_authenticates_user_on_first_call(django_user_client)
     mock_authenticate.assert_called_once_with(request)
 
 
-def test_graphql_middleware_skips_authentication_when_already_checked(django_user_client):
+def test_graphql_middleware_skips_authentication_when_already_checked(django_user_client) -> None:
     middleware = AllauthJWTTokenAuthentication()
     mock_next = MagicMock(return_value="result")
 
@@ -56,7 +56,7 @@ def test_graphql_middleware_skips_authentication_when_already_checked(django_use
     mock_authenticate.assert_not_called()
 
 
-def test_graphql_middleware_marks_checked_even_when_authentication_fails():
+def test_graphql_middleware_marks_checked_even_when_authentication_fails() -> None:
     middleware = AllauthJWTTokenAuthentication()
     mock_next = MagicMock(return_value="result")
 
