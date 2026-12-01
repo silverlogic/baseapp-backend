@@ -17,6 +17,9 @@ Report = swapper.load_model("baseapp_reports", "Report")
 class ReportTypeAdmin(TranslatedFieldAdmin, ModelAdmin):
     list_display = ("id", "key", "label", "parent_type")
     search_fields = ("key", *ReportType.label.fields)
+    # The admin theme draws a plain multi-select with no highlight on the selected options,
+    # so the content types a report type applies to could not be read off the form.
+    filter_horizontal = ("content_types",)
     date_hierarchy = "created"
 
 
