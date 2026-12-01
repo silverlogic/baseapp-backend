@@ -1,6 +1,7 @@
 import graphene
 import swapper
 from django.apps import apps
+from django.db.models import Model
 from django.utils.translation import gettext_lazy as _
 from graphql.error import GraphQLError
 from graphql_relay.connection.arrayconnection import offset_to_cursor
@@ -9,10 +10,23 @@ from baseapp_core.graphql import RelayMutation, get_obj_from_relay_id, login_req
 from baseapp_core.models import DocumentId
 from baseapp_core.plugins import shared_services
 
+from ..services import IS_REACTIONS_ENABLED_ANNOTATION, REACTIONS_COUNT_ANNOTATION
 from .object_types import ReactionsInterface, ReactionTypesEnum
 
 Reaction = swapper.load_model("baseapp_reactions", "Reaction")
 ReactionObjectType = Reaction.get_graphql_object_type()
+
+
+def _refresh_target(target: Model) -> None:
+    """Reload `target` so the payload shows the reaction counts after the toggle.
+
+    The target came through get_node, whose queryset may annotate the reaction metadata from
+    before the toggle. `refresh_from_db()` keeps annotations, so drop them and let the resolvers
+    read the current values.
+    """
+    target.refresh_from_db()
+    for annotation in (REACTIONS_COUNT_ANNOTATION, IS_REACTIONS_ENABLED_ANNOTATION):
+        vars(target).pop(annotation, None)
 
 
 class ReactionToggle(RelayMutation):
@@ -80,7 +94,7 @@ class ReactionToggle(RelayMutation):
 
                 reaction_deleted_id = reaction.relay_id
                 reaction.delete()
-                target.refresh_from_db()
+                _refresh_target(target)
                 return ReactionToggle(target=target, reaction_deleted_id=reaction_deleted_id)
 
             if not info.context.user.has_perm("baseapp_reactions.change_reaction", reaction):
@@ -92,7 +106,7 @@ class ReactionToggle(RelayMutation):
             reaction.reaction_type = reaction_type
             reaction.save()
 
-        target.refresh_from_db()
+        _refresh_target(target)
 
         return ReactionToggle(
             reaction=ReactionObjectType._meta.connection.Edge(
