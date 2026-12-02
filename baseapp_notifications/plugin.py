@@ -57,7 +57,22 @@ class NotificationsPlugin(BaseAppPlugin):
             WNSDeviceAuthorizedViewSet,
         )
 
+        from baseapp_notifications.rest_framework.views import (
+            PushDeviceDetailView,
+            PushDeviceView,
+        )
+
         return [
+            path(
+                "push-notifications/devices",
+                PushDeviceView.as_view(),
+                name="push_device_register",
+            ),
+            re_path(
+                r"^push-notifications/devices/(?P<registration_id>[^/]+)$",
+                PushDeviceDetailView.as_view(),
+                name="push_device_unregister",
+            ),
             path(
                 "push-notifications/apns",
                 APNSDeviceAuthorizedViewSet.as_view({"post": "create"}),

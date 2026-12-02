@@ -7,6 +7,7 @@ from django.contrib.auth import get_user_model
 from django.utils.translation import gettext_lazy as _
 
 from baseapp_core.plugins import shared_services
+from baseapp_notifications.push import get_object_url_path, get_profile_relay_id
 
 Reaction = swapper.load_model("baseapp_reactions", "Reaction")
 User = get_user_model()
@@ -40,5 +41,8 @@ def send_reaction_created_notification(reaction_pk, recipient_id) -> None:
         description=_("{user} reacted to your post.").format(
             user=str(sender),
         ),
-        extra={},
+        notification_url=get_object_url_path(reaction.target),
+        profile_id=get_profile_relay_id(reaction.target),
+        push_title=str(sender),
+        push_description=_("Reacted to your post."),
     )
