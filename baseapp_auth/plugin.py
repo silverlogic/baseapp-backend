@@ -30,12 +30,16 @@ class AuthPlugin(BaseAppPlugin):
                 "django.contrib.sites",
                 "allauth",
                 "allauth.account",
+                "allauth.mfa",
                 "allauth.headless",
                 "allauth.socialaccount",
                 "allauth.socialaccount.providers.google",
             ],
             MIDDLEWARE={
-                "baseapp_auth": ["allauth.account.middleware.AccountMiddleware"],
+                "baseapp_auth": [
+                    "allauth.account.middleware.AccountMiddleware",
+                    "baseapp_auth.allauth.admin_mfa.AdminRequireMFAMiddleware",
+                ],
             },
             AUTHENTICATION_BACKENDS={
                 "baseapp_auth": ["allauth.account.auth_backends.AuthenticationBackend"],
