@@ -2,9 +2,15 @@ import swapper
 from celery import shared_task
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.utils.text import format_lazy
 from django.utils.translation import gettext_lazy as _
 
 from baseapp_core.plugins import shared_services
+from baseapp_notifications.push import (
+    get_object_url_path,
+    get_profile_relay_id,
+    truncate_snippet,
+)
 
 Comment = swapper.load_model("baseapp_comments", "Comment")
 User = get_user_model()
@@ -28,7 +34,12 @@ def send_reply_created_notification(comment_pk) -> None:
             description=_("{user} replied to your comment.").format(
                 user=str(sender),
             ),
-            extra={},
+            notification_url=get_object_url_path(comment),
+            profile_id=get_profile_relay_id(comment.in_reply_to),
+            push_title=str(sender),
+            push_description=format_lazy(
+                _('Replied: "{snippet}"'), snippet=truncate_snippet(comment.body)
+            ),
         )
 
 
@@ -51,5 +62,10 @@ def send_comment_created_notification(comment_pk, recipient_id) -> None:
             description=_("{user} left a new comment.").format(
                 user=str(sender),
             ),
-            extra={},
+            notification_url=get_object_url_path(comment.target),
+            profile_id=get_profile_relay_id(comment.target),
+            push_title=str(sender),
+            push_description=format_lazy(
+                _('Commented: "{snippet}"'), snippet=truncate_snippet(comment.body)
+            ),
         )

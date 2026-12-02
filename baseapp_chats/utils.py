@@ -9,6 +9,7 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 from baseapp_core.plugins import shared_services
+from baseapp_notifications.push import truncate_snippet
 
 CONTENT_LINKED_PROFILE_ACTOR = "{content_linked_profile_actor}"
 CONTENT_LINKED_PROFILE_TARGET = "{content_linked_profile_target}"
@@ -200,6 +201,7 @@ def send_new_chat_message_notification(room, message, info) -> None:
                     level="info",
                     description=_("You got a new message"),
                     notification_url=notification_url,
-                    push_title=_("New message"),
-                    push_description=_("You got a new message"),
+                    profile_id=participant.profile.relay_id,
+                    push_title=str(message.profile),
+                    push_description=truncate_snippet(message.content),
                 )

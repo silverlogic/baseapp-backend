@@ -45,7 +45,7 @@ def test_email_kwargs_reach_only_the_sender(
     with patch("baseapp_notifications.tasks.send_push_notification.delay") as delay:
         with django_capture_on_commit_callbacks(execute=True):
             send_notification(
-                sender=user,
+                sender=UserFactory(),
                 recipient=user,
                 verb="event",
                 description="Hello",
