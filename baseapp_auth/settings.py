@@ -8,6 +8,7 @@ ALLAUTH_HEADLESS_INSTALLED_APPS = [
     "django.contrib.sites",
     "allauth",
     "allauth.account",
+    "allauth.mfa",
     "allauth.headless",
     "allauth.socialaccount",
     "allauth.socialaccount.providers.google",
@@ -16,6 +17,9 @@ ALLAUTH_HEADLESS_INSTALLED_APPS = [
 ALLAUTH_HEADLESS_MIDDLEWARE = [
     "allauth.account.middleware.AccountMiddleware",
 ]
+
+# Require staff to have an active TOTP authenticator to reach /admin/ (redirects to enrollment).
+BASEAPP_AUTH_ADMIN_REQUIRE_MFA = False
 
 ALLAUTH_ADMIN_SIGNUP_ENABLED = False
 ALLAUTH_ADMIN_SOCIAL_LOGIN_ENABLED = False
@@ -32,6 +36,11 @@ ACCOUNT_LOGIN_METHODS = {"email"}
 ACCOUNT_EMAIL_VERIFICATION = "none"
 ACCOUNT_ADAPTER = "baseapp_auth.allauth.account.adapter.AccountAdapter"
 ACCOUNT_LOGIN_ON_PASSWORD_RESET = True
+
+# allauth MFA (TOTP + recovery codes over headless). Everything else keeps allauth defaults.
+MFA_SUPPORTED_TYPES = ["totp", "recovery_codes"]
+MFA_RECOVERY_CODE_COUNT = 8
+MFA_TOTP_ISSUER = env("MFA_TOTP_ISSUER", default="BaseApp")
 
 # GraphQL auth wiring, read by the project's ASGI router and GRAPHENE["MIDDLEWARE"]
 # (see "GraphQL" in the README). The allauth classes also accept SimpleJWT tokens.
