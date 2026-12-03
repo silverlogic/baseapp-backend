@@ -222,6 +222,57 @@ class TestAllauthHeadlessTokenRefresh(ApiMixin):
         if "refresh_token" in data:
             assert data["refresh_token"] != refresh_token
 
+    def test_refresh_after_password_change_outside_allauth_returns_error(
+        self, client, refresh_token
+    ) -> None:
+        # The session still exists, but its auth hash no longer matches the user's password, as
+        # after `/users/change-password` or an admin password change.
+        user = User.objects.get(email="testuser@example.com")
+        user.set_password("Newpassword456.")  # NOSONAR
+        user.save()
+
+        r = client.post(self.reverse(), {"refresh_token": refresh_token})
+
+        assert r.status_code == 400
+        assert r.json().get("status") == 400
+
+    def test_refresh_for_deactivated_user_returns_error(self, client, refresh_token) -> None:
+        User.objects.filter(email="testuser@example.com").update(is_active=False)
+
+        r = client.post(self.reverse(), {"refresh_token": refresh_token})
+
+        assert r.status_code == 400
+        assert r.json().get("status") == 400
+
+    def test_refresh_for_deleted_user_returns_error(self, client, refresh_token) -> None:
+        User.objects.filter(email="testuser@example.com").delete()
+
+        r = client.post(self.reverse(), {"refresh_token": refresh_token})
+
+        assert r.status_code == 400
+        assert r.json().get("status") == 400
+
+    def test_refresh_on_another_device_after_allauth_password_change_returns_error(
+        self, client, refresh_token
+    ) -> None:
+        other_device = APIClient()
+        login_response = other_device.post(
+            self.reverse(view_name="headless:app:account:login"),
+            {"email": "testuser@example.com", "password": "testpass123"},  # NOSONAR
+        )
+        access_token = login_response.json()["meta"]["access_token"]
+        change_response = other_device.post(
+            self.reverse(view_name="headless:app:account:change_password"),
+            {"current_password": "testpass123", "new_password": "Newpassword456."},  # NOSONAR
+            HTTP_AUTHORIZATION=f"Bearer {access_token}",
+        )
+        assert change_response.status_code == 200
+
+        r = client.post(self.reverse(), {"refresh_token": refresh_token})
+
+        assert r.status_code == 400
+        assert r.json().get("status") == 400
+
     def test_refresh_with_invalid_token_returns_error(self, client) -> None:
         r = client.post(self.reverse(), {"refresh_token": "invalid_token"})
         assert r.status_code == 400
