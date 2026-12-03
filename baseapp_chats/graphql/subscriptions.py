@@ -1,9 +1,14 @@
+from typing import TYPE_CHECKING
+
 import channels_graphql_ws
 import graphene
 import swapper
 from channels.db import database_sync_to_async
 
 from baseapp_core.graphql import get_obj_from_relay_id, get_pk_from_relay_id
+
+if TYPE_CHECKING:
+    from django.contrib.auth.models import AbstractBaseUser
 
 Profile = swapper.load_model("baseapp_profiles", "Profile")
 ChatRoom = swapper.load_model("baseapp_chats", "ChatRoom")
@@ -14,6 +19,18 @@ MessageObjectType = Message.get_graphql_object_type()
 ProfileObjectType = Profile.get_graphql_object_type()
 ChatRoomObjectType = ChatRoom.get_graphql_object_type()
 ChatRoomParticipantObjectType = ChatRoomParticipant.get_graphql_object_type()
+
+
+async def can_list_chat_rooms(user: "AbstractBaseUser", profile: Profile) -> bool:
+    """
+    Whether `user` may follow `profile`'s rooms: act as the profile, and hold
+    `baseapp_chats.list_chatrooms` on it, as `Profile.chatRooms` and
+    `Profile.unreadMessagesCount` require.
+    """
+    for perm in (f"{profile_app_label}.use_profile", "baseapp_chats.list_chatrooms"):
+        if not await database_sync_to_async(user.has_perm)(perm, profile):
+            return False
+    return True
 
 
 class ChatRoomOnRoomUpdate(channels_graphql_ws.Subscription):
@@ -30,10 +47,7 @@ class ChatRoomOnRoomUpdate(channels_graphql_ws.Subscription):
         profile = await database_sync_to_async(get_obj_from_relay_id)(info, profile_id)
         if not user.is_authenticated or not profile:
             return []
-        has_permission = await database_sync_to_async(user.has_perm)(
-            f"{profile_app_label}.use_profile", profile
-        )
-        if not has_permission:
+        if not await can_list_chat_rooms(user, profile):
             return []
         return [str(profile.pk)]
 
@@ -75,13 +89,9 @@ class ChatRoomOnMessagesCountUpdate(channels_graphql_ws.Subscription):
         user = info.context.channels_scope["user"]
         profile = await database_sync_to_async(get_obj_from_relay_id)(info, profile_id)
 
-        # TO DO: change to a better permission check, maybe baseapp_chats.view_chatroom
         if not user.is_authenticated or not profile:
             return []
-        has_permission = await database_sync_to_async(user.has_perm)(
-            f"{profile_app_label}.use_profile", profile
-        )
-        if not has_permission:
+        if not await can_list_chat_rooms(user, profile):
             return []
         return [profile_id]
 
