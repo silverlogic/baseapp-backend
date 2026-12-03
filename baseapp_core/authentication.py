@@ -7,6 +7,7 @@ from channels.db import database_sync_to_async
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AbstractBaseUser
+    from rest_framework_simplejwt.tokens import Token
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +18,7 @@ logger = logging.getLogger(__name__)
 JWT_TOKEN_CHECK_SERVICE = "auth.jwt_token_check"
 
 
-def check_jwt_token(token, user: AbstractBaseUser | None = None) -> bool:
+def check_jwt_token(token: Token, user: AbstractBaseUser | None = None) -> bool:
     """Whether the `auth.jwt_token_check` shared service, if any, accepts a valid token."""
     from baseapp_core.plugins import shared_services
 

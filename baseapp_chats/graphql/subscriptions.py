@@ -1,9 +1,14 @@
+from typing import TYPE_CHECKING
+
 import channels_graphql_ws
 import graphene
 import swapper
 from channels.db import database_sync_to_async
 
 from baseapp_core.graphql import get_obj_from_relay_id, get_pk_from_relay_id
+
+if TYPE_CHECKING:
+    from django.contrib.auth.models import AbstractBaseUser
 
 Profile = swapper.load_model("baseapp_profiles", "Profile")
 ChatRoom = swapper.load_model("baseapp_chats", "ChatRoom")
@@ -16,7 +21,7 @@ ChatRoomObjectType = ChatRoom.get_graphql_object_type()
 ChatRoomParticipantObjectType = ChatRoomParticipant.get_graphql_object_type()
 
 
-async def can_list_chat_rooms(user, profile) -> bool:
+async def can_list_chat_rooms(user: "AbstractBaseUser", profile: Profile) -> bool:
     """
     Whether `user` may follow `profile`'s rooms: act as the profile, and hold
     `baseapp_chats.list_chatrooms` on it, as `Profile.chatRooms` and
