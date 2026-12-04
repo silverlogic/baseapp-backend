@@ -5,7 +5,6 @@ from typing import Any, Dict
 from allauth.headless.tokens.strategies.jwt import (
     JWTTokenStrategy as AllAuthJWTTokenStrategy,
 )
-from allauth.headless.tokens.strategies.jwt import internal as allauth_jwt
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpRequest
@@ -147,20 +146,3 @@ class AllAuthUserProfileJWTTokenStrategy(AllAuthJWTTokenStrategy):
             )
 
         return payload
-
-    def refresh_token(self, refresh_token: str) -> tuple[str, str] | None:
-        """
-        Refuse a refresh token whose session no longer has a valid user.
-
-        A session loses its user when the password changes outside allauth's own flow (its auth
-        hash stops matching), or when the user is deactivated or deleted. Allauth 65.14 hands
-        that case on as a user of ``None`` and then fails an assertion, which reaches the client
-        as a 500. Answer it like any other invalid refresh token, so the client logs out.
-
-        Later allauth releases make this check themselves in ``validate_refresh_token``; drop
-        this override once the pinned version includes it.
-        """
-        validated = allauth_jwt.validate_refresh_token(refresh_token)
-        if validated is None or validated[0] is None:
-            return None
-        return super().refresh_token(refresh_token)

@@ -288,6 +288,55 @@ class TestAllauthHeadlessTokenRefresh(ApiMixin):
         assert response_data.get("status") == 400
 
 
+class TestAllauthHeadlessAccessTokenAfterPasswordChange(ApiMixin):
+    view_name = "headless:app:account:change_password"
+    protected_endpoint = "/v1/users/me"
+
+    @pytest.fixture
+    def access_token(self, client) -> str:
+        user = UserFactory(email="testuser@example.com", password="testpass123")  # NOSONAR
+
+        login_response = client.post(
+            self.reverse(view_name="headless:app:account:login"),
+            {"email": user.email, "password": "testpass123"},  # NOSONAR
+        )
+
+        return login_response.json()["meta"]["access_token"]
+
+    def test_access_token_is_rejected_after_password_change_outside_allauth(
+        self, client, access_token
+    ) -> None:
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {access_token}")
+        assert client.get(self.protected_endpoint).status_code == 200
+
+        user = User.objects.get(email="testuser@example.com")
+        user.set_password("Newpassword456.")  # NOSONAR
+        user.save()
+
+        assert client.get(self.protected_endpoint).status_code == 401
+
+    def test_access_token_on_another_device_is_rejected_after_allauth_password_change(
+        self, client, access_token
+    ) -> None:
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {access_token}")
+        assert client.get(self.protected_endpoint).status_code == 200
+
+        other_device = APIClient()
+        login_response = other_device.post(
+            self.reverse(view_name="headless:app:account:login"),
+            {"email": "testuser@example.com", "password": "testpass123"},  # NOSONAR
+        )
+        other_access_token = login_response.json()["meta"]["access_token"]
+        change_response = other_device.post(
+            self.reverse(),
+            {"current_password": "testpass123", "new_password": "Newpassword456."},  # NOSONAR
+            HTTP_AUTHORIZATION=f"Bearer {other_access_token}",
+        )
+        assert change_response.status_code == 200
+
+        assert client.get(self.protected_endpoint).status_code == 401
+
+
 class TestAllauthHeadlessPasswordReset(ApiMixin):
     view_name = "headless:app:account:request_password_reset"
 
