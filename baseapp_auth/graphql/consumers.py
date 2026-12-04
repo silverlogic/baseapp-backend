@@ -28,8 +28,7 @@ def get_allauth_jwt_user(access_token: str) -> "AbstractBaseUser | None":
         return None
     if result is None:
         return None
-    _, payload = result
-    return get_user_model().objects.filter(pk=payload["sub"]).first()
+    return get_user_model().objects.filter(pk=result.payload["sub"]).first()
 
 
 class GraphqlWsAllAuthJWTAuthenticatedConsumer(GraphqlWsJWTAuthenticatedConsumer):

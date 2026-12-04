@@ -243,6 +243,27 @@ HEADLESS_JWT_PUBLIC_KEY="-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhki...\n-----EN
 
 **Important**: A valid private key is required. The headless endpoints will fail with a 500 error if the key is missing or invalid.
 
+**Client IP behind a proxy:**
+
+allauth rate-limits login, signup and password reset per client IP (for example 10 failed logins
+a minute). It ignores `X-Forwarded-For` unless told which proxies to trust, and otherwise uses
+`REMOTE_ADDR`. Behind a load balancer or nginx that is the proxy's address, so all users share one
+limit and a handful of failed logins can lock everyone out. Set one of these in every deployed
+environment (both are read from the environment by `baseapp_auth.settings`):
+
+```bash
+# The number of proxies you control in front of the app: 1 for nginx alone, 2 for a load balancer
+# in front of nginx. The client IP is taken that many entries from the end of X-Forwarded-For.
+ALLAUTH_TRUSTED_PROXY_COUNT=1
+
+# Or, when a trusted proxy puts the client IP in a header of its own:
+ALLAUTH_TRUSTED_CLIENT_IP_HEADER="CF-Connecting-IP"
+```
+
+A count higher than the number of entries the header really carries makes allauth raise
+`ImproperlyConfigured` on the request, so set it to what the environment actually has. Leave both
+unset for local development.
+
 URLs: the auth plugin mounts `_allauth/` under `v1/` (through `plugin_registry.get_all_v1_urlpatterns()`)
 when `allauth.headless` is installed, and `accounts/` plus the admin login/logout/password-change
 redirects at the root (through `plugin_registry.get_all_urlpatterns()`) when `allauth` is installed.

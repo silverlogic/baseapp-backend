@@ -2,6 +2,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from channels.db import database_sync_to_async
+from django.contrib.auth import login
 from django.contrib.auth.base_user import AbstractBaseUser
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.test import RequestFactory
@@ -27,6 +28,8 @@ def _create_access_token(user: "AbstractBaseUser") -> str:
 
     middleware = SessionMiddleware(lambda r: None)
     middleware.process_request(request)
+    # allauth validates the token against its session, so the session has to hold the user.
+    login(request, user, backend="django.contrib.auth.backends.ModelBackend")
     request.session.save()
 
     strategy = JWTTokenStrategy()

@@ -244,3 +244,32 @@ class TestAccountAdapterGetPasswordChangeRedirectUrl:
         request = request_factory.get("/")
         url = adapter.get_password_change_redirect_url(request)
         assert url == reverse("admin:index")
+
+
+class TestAccountAdapterGetClientIp:
+    """The client IP allauth's rate limits are keyed on (see "Client IP behind a proxy")."""
+
+    def test_forwarded_for_is_ignored_by_default(self, adapter, request_factory) -> None:
+        request = request_factory.get(
+            "/", HTTP_X_FORWARDED_FOR="203.0.113.7", REMOTE_ADDR="10.0.0.2"
+        )
+        assert adapter.get_client_ip(request) == "10.0.0.2"
+
+    @override_settings(ALLAUTH_TRUSTED_PROXY_COUNT=1)
+    def test_trusted_proxy_count_reads_the_client_from_forwarded_for(
+        self, adapter, request_factory
+    ) -> None:
+        request = request_factory.get(
+            "/", HTTP_X_FORWARDED_FOR="198.51.100.9, 203.0.113.7", REMOTE_ADDR="10.0.0.2"
+        )
+        assert adapter.get_client_ip(request) == "203.0.113.7"
+
+    @override_settings(ALLAUTH_TRUSTED_CLIENT_IP_HEADER="X-Real-IP")
+    def test_trusted_client_ip_header_wins(self, adapter, request_factory) -> None:
+        request = request_factory.get(
+            "/",
+            HTTP_X_REAL_IP="203.0.113.7",
+            HTTP_X_FORWARDED_FOR="198.51.100.9",
+            REMOTE_ADDR="10.0.0.2",
+        )
+        assert adapter.get_client_ip(request) == "203.0.113.7"

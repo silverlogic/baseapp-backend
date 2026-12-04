@@ -25,6 +25,13 @@ ALLAUTH_CORS_HEADERS = [
     "X-Session-Token",
 ]
 
+# How allauth finds the client IP its rate limits are keyed on. It ignores X-Forwarded-For unless
+# told how many proxies in front of the app are yours, and otherwise uses REMOTE_ADDR. Behind a
+# load balancer that is the balancer's address, so every user would share one rate limit. Set one
+# of the two per deployment. See "Client IP behind a proxy" in the README.
+ALLAUTH_TRUSTED_PROXY_COUNT = env("ALLAUTH_TRUSTED_PROXY_COUNT", default=0)
+ALLAUTH_TRUSTED_CLIENT_IP_HEADER = env("ALLAUTH_TRUSTED_CLIENT_IP_HEADER", default=None)
+
 ACCOUNT_USER_MODEL_USERNAME_FIELD = None
 ACCOUNT_SIGNUP_FIELDS = ["email*", "password1*", "password2*"]
 ACCOUNT_SIGNUP_FORM_CLASS = "baseapp_auth.allauth.account.forms.CustomAllauthSignupForm"
