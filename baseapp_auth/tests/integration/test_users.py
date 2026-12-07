@@ -1,4 +1,5 @@
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -9,9 +10,13 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.contrib.contenttypes.models import ContentType
+from django.core.cache import cache
 from django.utils import timezone
+from rest_framework_simplejwt.tokens import RefreshToken
 
 import baseapp_auth.tests.helpers as h
+from baseapp_auth.allauth.sessions import refresh_allauth_session_hash
+from baseapp_auth.rest_framework.authentication import AllAuthJWTTokenAuthentication
 from baseapp_auth.rest_framework.users.tasks import anonymize_and_delete_user_task
 from baseapp_auth.tests.factories import PasswordValidationFactory
 from baseapp_auth.tests.mixins import ApiMixin
@@ -22,6 +27,7 @@ from baseapp_chats.tests.factories import (
     MessageFactory,
 )
 from baseapp_comments.tests.factories import CommentFactory
+from baseapp_core.tests.fixtures import Client
 from baseapp_referrals.utils import get_referral_code
 
 User = get_user_model()
@@ -496,6 +502,92 @@ class TestUsersChangePassword(ApiMixin):
         assert r.data["new_password"] == [
             "This password must contain at least 1 special characters."
         ]
+
+    def test_change_password_with_allauth_jwt_keeps_session(self, data) -> None:
+        user = UserFactory(password=data["current_password"])
+        allauth_client = Client()
+        r = allauth_client.post(
+            "/v1/_allauth/app/v1/auth/login",
+            {"email": user.email, "password": data["current_password"]},
+            format="json",
+        )
+        assert r.status_code == 200, r.content
+        meta = r.json()["meta"]
+        r = allauth_client.post(
+            self.reverse(),
+            data,
+            format="json",
+            HTTP_AUTHORIZATION=f"Bearer {meta['access_token']}",
+        )
+        h.responseOk(r)
+        user.refresh_from_db()
+        assert user.check_password(data["new_password"])
+        r = allauth_client.post(
+            "/v1/_allauth/app/v1/tokens/refresh",
+            {"refresh_token": meta["refresh_token"]},
+            format="json",
+        )
+        assert r.status_code == 200, r.content
+        r = allauth_client.get(
+            "/v1/users/me",
+            HTTP_AUTHORIZATION=f"Bearer {r.json()['data']['access_token']}",
+        )
+        assert r.status_code == 200, r.content
+
+    def test_change_password_with_allauth_jwt_rejects_other_session(self, data) -> None:
+        cache.clear()
+        user = UserFactory(password=data["current_password"])
+        logins = []
+        for _ in range(2):
+            c = Client()
+            r = c.post(
+                "/v1/_allauth/app/v1/auth/login",
+                {"email": user.email, "password": data["current_password"]},
+                format="json",
+            )
+            assert r.status_code == 200, r.content
+            logins.append((c, r.json()["meta"]))
+        (client_a, meta_a), (client_b, meta_b) = logins
+        r = client_a.post(
+            self.reverse(),
+            data,
+            format="json",
+            HTTP_AUTHORIZATION=f"Bearer {meta_a['access_token']}",
+        )
+        h.responseOk(r)
+        r = client_a.post(
+            "/v1/_allauth/app/v1/tokens/refresh",
+            {"refresh_token": meta_a["refresh_token"]},
+            format="json",
+        )
+        assert r.status_code == 200, r.content
+        # allauth 65.14 answers a stale-hash refresh with a 500 rather than a 400, so assert
+        # rejection rather than a specific status.
+        client_b.raise_request_exception = False
+        r = client_b.post(
+            "/v1/_allauth/app/v1/tokens/refresh",
+            {"refresh_token": meta_b["refresh_token"]},
+            format="json",
+        )
+        assert r.status_code >= 400
+        assert b"access_token" not in r.content
+
+    def test_change_password_with_simplejwt_unchanged(self, data) -> None:
+        user = UserFactory(password=data["current_password"])
+        access = str(RefreshToken.for_user(user).access_token)
+        api = Client()
+        r = api.post(self.reverse(), data, format="json", HTTP_AUTHORIZATION=f"Bearer {access}")
+        h.responseOk(r)
+        r = api.get("/v1/users/me", HTTP_AUTHORIZATION=f"Bearer {access}")
+        assert r.status_code == 200, r.content
+
+    def test_allauth_jwt_with_missing_session_is_a_noop(self, data) -> None:
+        user = UserFactory(password=data["current_password"])
+        request = SimpleNamespace(
+            successful_authenticator=AllAuthJWTTokenAuthentication(),
+            auth={"sid": "unknown"},
+        )
+        refresh_allauth_session_hash(request, user)
 
     def test_fails_nicely_on_invalid_json(self, user_client) -> None:
         invalid_json_str = """{

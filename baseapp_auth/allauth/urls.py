@@ -9,6 +9,7 @@ Also includes headless API endpoints for API-based authentication flows.
 from django.urls import include, path, re_path
 from django.views.generic.base import RedirectView
 
+from baseapp_auth.allauth.headless_views import app_change_password_view
 from baseapp_auth.allauth.views import AdminLoginView
 
 allauth_admin_urls = [
@@ -31,6 +32,13 @@ allauth_admin_urls = [
 ]
 
 allauth_headless_urls = [
+    # Must precede the include: same path as allauth's, but also returns a fresh JWT pair
+    # (the password change cycles the session key the tokens are bound to).
+    path(
+        "_allauth/app/v1/account/password/change",
+        app_change_password_view,
+        name="app_change_password",
+    ),
     path("_allauth/", include("allauth.headless.urls")),
 ]
 
