@@ -16,6 +16,7 @@ from rest_framework import (
 from rest_framework.exceptions import ValidationError
 from rest_framework_nested.viewsets import NestedViewSetMixin
 
+from baseapp_auth.allauth.sessions import refresh_allauth_session_hash
 from baseapp_auth.utils.normalize_permission import normalize_permission
 from baseapp_core.plugins import shared_services
 from baseapp_core.rest_framework.decorators import action
@@ -87,6 +88,7 @@ class UsersViewSet(
         serializer = ChangePasswordSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         serializer.save()
+        refresh_allauth_session_hash(request, request.user)
         return response.Response({"detail": "success"})
 
     @action(
