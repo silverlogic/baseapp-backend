@@ -7,6 +7,7 @@ from django.test.utils import override_settings
 from django.utils import timezone
 
 from baseapp_blocks.tests.factories import BlockFactory
+from baseapp_chats.models import AbstractBaseChatRoom
 from baseapp_core.graphql.testing.fixtures import graphql_query
 from baseapp_core.tests.factories import UserFactory
 from baseapp_profiles.tests.factories import ProfileFactory
@@ -1976,7 +1977,7 @@ ADD_PARTICIPANT_TO_ROOMS_GRAPHQL = """
 """
 
 
-def _make_group(profile, role=ChatRoomParticipantRoles.ADMIN, members=()):
+def _make_group(profile, role=ChatRoomParticipantRoles.ADMIN, members=()) -> AbstractBaseChatRoom:
     """Create a group room with profile in the given role plus extra member profiles."""
     room = ChatRoomFactory(is_group=True, title="group")
     ChatRoomParticipantFactory(room=room, profile=profile, role=role, accepted_at=timezone.now())
@@ -1992,7 +1993,9 @@ def _make_group(profile, role=ChatRoomParticipantRoles.ADMIN, members=()):
     return room
 
 
-def test_admin_can_add_participant_to_multiple_rooms(django_user_client, graphql_user_client):
+def test_admin_can_add_participant_to_multiple_rooms(
+    django_user_client, graphql_user_client
+) -> None:
     contact = ProfileFactory(name="Contact Person")
     my_profile = django_user_client.user.profile
     room_1 = _make_group(my_profile, members=[ProfileFactory()])
@@ -2029,7 +2032,9 @@ def test_admin_can_add_participant_to_multiple_rooms(django_user_client, graphql
     assert room_2.participants_count == 3
 
 
-def test_add_participant_skips_rooms_where_already_member(django_user_client, graphql_user_client):
+def test_add_participant_skips_rooms_where_already_member(
+    django_user_client, graphql_user_client
+) -> None:
     contact = ProfileFactory(name="Contact Person")
     my_profile = django_user_client.user.profile
     room_new = _make_group(my_profile, members=[ProfileFactory()])
@@ -2059,7 +2064,7 @@ def test_add_participant_skips_rooms_where_already_member(django_user_client, gr
 
 def test_add_participant_all_or_nothing_when_not_admin_in_one_room(
     django_user_client, graphql_user_client
-):
+) -> None:
     contact = ProfileFactory(name="Contact Person")
     my_profile = django_user_client.user.profile
     room_admin = _make_group(my_profile, members=[ProfileFactory()])
@@ -2085,7 +2090,7 @@ def test_add_participant_all_or_nothing_when_not_admin_in_one_room(
     assert not ChatRoomParticipant.objects.filter(profile=contact).exists()
 
 
-def test_cannot_add_participant_to_non_group_room(django_user_client, graphql_user_client):
+def test_cannot_add_participant_to_non_group_room(django_user_client, graphql_user_client) -> None:
     contact = ProfileFactory(name="Contact Person")
     my_profile = django_user_client.user.profile
     friend = ProfileFactory()
@@ -2111,7 +2116,7 @@ def test_cannot_add_participant_to_non_group_room(django_user_client, graphql_us
     assert not ChatRoomParticipant.objects.filter(profile=contact).exists()
 
 
-def test_cannot_add_blocked_participant(django_user_client, graphql_user_client):
+def test_cannot_add_blocked_participant(django_user_client, graphql_user_client) -> None:
     contact = ProfileFactory(name="Contact Person")
     my_profile = django_user_client.user.profile
     room = _make_group(my_profile, members=[ProfileFactory()])
@@ -2135,7 +2140,9 @@ def test_cannot_add_blocked_participant(django_user_client, graphql_user_client)
     assert not ChatRoomParticipant.objects.filter(profile=contact).exists()
 
 
-def test_cannot_add_participant_acting_as_unowned_profile(django_user_client, graphql_user_client):
+def test_cannot_add_participant_acting_as_unowned_profile(
+    django_user_client, graphql_user_client
+) -> None:
     contact = ProfileFactory(name="Contact Person")
     other_profile = ProfileFactory()
     room = _make_group(other_profile, members=[ProfileFactory()])
@@ -2158,7 +2165,7 @@ def test_cannot_add_participant_acting_as_unowned_profile(django_user_client, gr
     assert not ChatRoomParticipant.objects.filter(profile=contact).exists()
 
 
-def test_add_participant_invalid_ids_return_errors(django_user_client, graphql_user_client):
+def test_add_participant_invalid_ids_return_errors(django_user_client, graphql_user_client) -> None:
     contact = ProfileFactory(name="Contact Person")
     my_profile = django_user_client.user.profile
     room = _make_group(my_profile, members=[ProfileFactory()])
@@ -2230,7 +2237,7 @@ def test_add_participant_invalid_ids_return_errors(django_user_client, graphql_u
 
 def test_add_participant_emits_system_message_only_for_newly_added_rooms(
     django_user_client, graphql_user_client
-):
+) -> None:
     contact = ProfileFactory(name="Contact Person")
     my_profile = django_user_client.user.profile
     room_new = _make_group(my_profile, members=[ProfileFactory()])
@@ -2263,7 +2270,7 @@ def test_add_participant_emits_system_message_only_for_newly_added_rooms(
     assert added_message not in _system_message_contents(response.json()["data"]["chatRoom"])
 
 
-def test_add_participant_broadcasts_room_updated(django_user_client, graphql_user_client):
+def test_add_participant_broadcasts_room_updated(django_user_client, graphql_user_client) -> None:
     contact = ProfileFactory(name="Contact Person")
     my_profile = django_user_client.user.profile
     room_new = _make_group(my_profile, members=[ProfileFactory()])
@@ -2300,7 +2307,7 @@ def test_add_participant_broadcasts_room_updated(django_user_client, graphql_use
 
 def test_add_participant_notification_failure_does_not_fail_mutation(
     django_user_client, graphql_user_client
-):
+) -> None:
     contact = ProfileFactory(name="Contact Person")
     my_profile = django_user_client.user.profile
     room_a = _make_group(my_profile, members=[ProfileFactory()])
@@ -2331,7 +2338,7 @@ def test_add_participant_notification_failure_does_not_fail_mutation(
         assert ChatRoomParticipant.objects.filter(room=room, profile=contact).exists()
 
 
-def test_add_participant_requires_authentication(django_client):
+def test_add_participant_requires_authentication(django_client) -> None:
     contact = ProfileFactory(name="Contact Person")
     room = ChatRoomFactory(is_group=True)
 
