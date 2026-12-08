@@ -602,8 +602,7 @@ class ChatRoomToggleAdmin(RelayMutation):
     room = graphene.Field(
         ChatRoomObjectType._meta.connection.Edge,
         description=(
-            "The updated room, so clients can refresh room-level admin state "
-            "such as `isSoleAdmin`."
+            "The updated room, so clients can refresh room-level admin state such as `isSoleAdmin`."
         ),
     )
 
