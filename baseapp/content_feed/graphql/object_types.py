@@ -7,6 +7,7 @@ from baseapp.content_feed.graphql.filters import (
     ContentPostFilter,
     ContentPostImageFilter,
 )
+from baseapp_auth.graphql import PermissionsInterface
 from baseapp_core.graphql import DjangoObjectType
 from baseapp_core.graphql import Node as RelayNode
 from baseapp_core.graphql.fields import ThumbnailField
@@ -43,7 +44,12 @@ class ContentPostObjectType(DjangoObjectType):
 
     class Meta:
         interfaces = graphql_shared_interfaces.get(
-            RelayNode, "MentionsInterface", "ReactionsInterface", "CommentsInterface"
+            RelayNode,
+            PermissionsInterface,
+            "MentionsInterface",
+            "ReactionsInterface",
+            "CommentsInterface",
+            "ReportsInterface",
         )
         model = ContentPost
         fields = (
@@ -69,4 +75,8 @@ class ContentPostObjectType(DjangoObjectType):
         # Same for CommentsInterface (`comments_count`, `is_comments_enabled`).
         if service := shared_services.get("commentable_metadata"):
             queryset = service.annotate_queryset(queryset)
+        # Same for ReportsInterface (`reportsCount`, `myReport`).
+        if service := shared_services.get("reportable_metadata"):
+            queryset = service.annotate_queryset(queryset)
+            queryset = service.annotate_my_report_queryset(queryset, info.context.user)
         return queryset

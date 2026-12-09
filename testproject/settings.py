@@ -157,6 +157,7 @@ AUTHENTICATION_BACKENDS = [
     *plugin_registry.get("AUTHENTICATION_BACKENDS", "baseapp_follows"),
     *plugin_registry.get("AUTHENTICATION_BACKENDS", "baseapp_blocks"),
     *plugin_registry.get("AUTHENTICATION_BACKENDS", "baseapp_chats"),
+    *plugin_registry.get("AUTHENTICATION_BACKENDS", "baseapp.content_feed"),
     *plugin_registry.get("AUTHENTICATION_BACKENDS", "baseapp_organizations"),
     *plugin_registry.get("AUTHENTICATION_BACKENDS", "baseapp_files"),
     *plugin_registry.get("AUTHENTICATION_BACKENDS", "baseapp_payments"),
