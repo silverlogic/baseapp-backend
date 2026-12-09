@@ -13,17 +13,19 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from baseapp_core.graphql import get_pk_from_relay_id
 from baseapp_core.rest_framework.decorators import action
 from baseapp_core.rest_framework.mixins import DestroyModelMixin
 
 from .permissions import (
     DRFCustomerPermissions,
+    DRFPurchasePermissions,
     DRFSubscriptionPermissions,
     is_entity_owner,
 )
 from .serializers import (
     EntityIdSerializer,
+    PurchaseCreateSerializer,
+    PurchaseSerializer,
     StripeCustomerSerializer,
     StripeInvoiceSerializer,
     StripePaymentMethodSerializer,
@@ -35,6 +37,8 @@ from .utils import (
     STRIPE_SUBSCRIPTION_LIST_STATUSES,
     StripeService,
     StripeWebhookHandler,
+    entity_pk_from_id,
+    stripe_dict,
 )
 
 if TYPE_CHECKING:
@@ -58,24 +62,6 @@ Customer = swapper.load_model("baseapp_payments", "Customer")
 Subscription = swapper.load_model("baseapp_payments", "Subscription")
 
 
-def entity_pk_from_id(value: "str | int | None") -> "str | int | None":
-    """The pk an ``entity_id`` names: a raw pk as is, a relay id decoded, else None.
-
-    A purely numeric string is a raw pk and is never decoded. Some of them are also valid
-    base64 (``"1400"``), and decoding one as a relay id yields a garbage pk instead of
-    ``""``, which used to skip the raw-pk path and 404 a real customer. A relay id is base64
-    of ``"Type:pk"`` and so is never all digits.
-    """
-    if value is None or value == "":
-        return None
-    if isinstance(value, int) or (isinstance(value, str) and value.isdigit()):
-        return value
-    try:
-        return get_pk_from_relay_id(value) or None
-    except (ValueError, TypeError):
-        return None
-
-
 class StripeSubscriptionViewset(
     viewsets.GenericViewSet,
     viewsets.mixins.RetrieveModelMixin,
@@ -93,7 +79,7 @@ class StripeSubscriptionViewset(
         instance = self.get_object()
         subscription = StripeService().retrieve_subscription(
             instance.remote_subscription_id,
-            expand=["latest_invoice.payment_intent", "items.data.price.product"],
+            expand=["latest_invoice.confirmation_secret", "items.data.price.product"],
         )
         serializer = self.get_serializer(subscription)
         return Response(serializer.data, status=200)
@@ -396,7 +382,9 @@ class StripePaymentMethodViewset(viewsets.GenericViewSet):
             customer = getattr(request._request, "customer", None)
             serializer.context["customer"] = customer
             result = serializer.update(serializer.validated_data)
-            return Response(result, status=200)
+            # A StripeObject is not a dict since stripe-python 15, and the JSON renderer
+            # cannot encode it.
+            return Response(stripe_dict(result), status=200)
         except Exception as e:
             logger.exception("Failed to update payment method: %s", e)
             return Response({"error": "An internal error has occurred"}, status=500)
@@ -422,3 +410,56 @@ class StripePaymentMethodViewset(viewsets.GenericViewSet):
         except Exception as e:
             logger.exception("Failed to delete payment method: %s", e)
             return Response({"error": "An internal error has occurred"}, status=500)
+
+
+class StripePurchaseViewset(viewsets.GenericViewSet, viewsets.mixins.RetrieveModelMixin):
+    """One-time purchases: charge a customer once for products by quantity.
+
+    Registered only when the project configures the purchase models. ``create`` returns
+    the purchase as ``pending`` with the ``client_secret`` the browser confirms the
+    payment with; the status turns ``paid`` or ``failed`` only by webhook, so the screen
+    polls ``retrieve`` (or waits for the project's own notification) for the outcome.
+    """
+
+    serializer_class = PurchaseSerializer
+    permission_classes = [IsAuthenticated, DRFPurchasePermissions]
+
+    def get_queryset(self) -> "QuerySet":
+        from .purchases import get_purchase_model
+
+        return (
+            get_purchase_model().objects.select_related("customer").prefetch_related("lines").all()
+        )
+
+    def create(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        from .purchases import PurchaseCreationError, PurchaseValidationError, create_purchase
+
+        params = PurchaseCreateSerializer(data=request.data)
+        params.is_valid(raise_exception=True)
+        data = params.validated_data
+        customer = self._customer_from_entity_id(data["entity_id"])
+        # No purchase exists yet, so DRF never runs object permissions on its own: the
+        # Customer being billed is what has to be authorized.
+        self.check_object_permissions(request, customer)
+        try:
+            purchase, client_secret = create_purchase(
+                customer, data["items"], payment_method_id=data.get("payment_method_id")
+            )
+        except PurchaseValidationError as e:
+            raise ValidationError({e.field: [e.message]})
+        except PurchaseCreationError:
+            # Logged where it happened; the caller gets a generic message.
+            return Response(
+                {"non_field_errors": [_("The purchase could not be created. Please try again.")]},
+                status=502,
+            )
+        body = dict(PurchaseSerializer(purchase).data)
+        body["client_secret"] = client_secret
+        return Response(body, status=201)
+
+    def _customer_from_entity_id(self, entity_id: "str | int | None") -> "BaseCustomer":
+        entity_pk = entity_pk_from_id(entity_id)
+        customer = Customer.objects.filter(entity_id=entity_pk).first() if entity_pk else None
+        if not customer:
+            raise NotFound(_("Customer not found"))
+        return customer

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-12 16:10+0000\n"
+"POT-Creation-Date: 2026-11-23 14:25+0000\n"
 "PO-Revision-Date: 2026-10-12 15:10+0000\n"
 "Last-Translator: BaseApp i18n <dev@tsl.io>\n"
 "Language-Team: Portuguese (Brazil)\n"
@@ -17,9 +17,133 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
+#: admin.py
+msgid "No card hold"
+msgstr "Sem retenção no cartão"
+
+#: admin.py
+#, python-format
+msgid "%(amount)s estimated"
+msgstr "%(amount)s estimados"
+
+#: admin.py
+#, python-format
+msgid "%(amount)s held"
+msgstr "%(amount)s retidos"
+
+#: admin.py
+msgid "Card"
+msgstr "Cartão"
+
+#: admin.py
+#, python-format
+msgid "expires %(when)s"
+msgstr "expira %(when)s"
+
+#: admin.py
+#, python-format
+msgid "hold on %(day)s"
+msgstr "retenção em %(day)s"
+
+#: admin.py
+#, python-format
+msgid "failure: %(code)s"
+msgstr "falha: %(code)s"
+
+#: admin.py
+msgid "kept"
+msgstr "mantida"
+
 #: apps.py
 msgid "BaseApp Payments"
 msgstr "BaseApp Pagamentos"
+
+#: emails.py
+msgid "no date"
+msgstr "sem data"
+
+#: emails.py
+msgid "unknown"
+msgstr "desconhecido"
+
+#: emails.py
+#, python-format
+msgid "Card hold failed for %(target)s"
+msgstr "Falha na retenção no cartão de %(target)s"
+
+#: emails.py
+#, python-format
+msgid "The card hold for %(target)s could not be placed."
+msgstr "Não foi possível fazer a retenção no cartão de %(target)s."
+
+#: emails.py
+#, python-format
+msgid "Customer: %(customer)s"
+msgstr "Cliente: %(customer)s"
+
+#: emails.py
+#, python-format
+msgid "Date: %(date)s"
+msgstr "Data: %(date)s"
+
+#: emails.py
+#, python-format
+msgid "Reason: %(reason)s"
+msgstr "Motivo: %(reason)s"
+
+#: emails.py
+#, python-format
+msgid "Card hold: #%(hold)s"
+msgstr "Retenção no cartão: #%(hold)s"
+
+#: emails.py
+msgid ""
+"The customer was not told. Keep it (the card is charged afresh when it "
+"closes) or cancel it."
+msgstr ""
+"O cliente não foi avisado. Mantenha (o cartão será cobrado novamente ao "
+"fechar) ou cancele."
+
+#: graphql/mutations.py
+msgid "You don't have permission to perform this action"
+msgstr "Você não tem permissão para realizar esta ação"
+
+#: graphql/mutations.py
+msgid "Only a failed card hold that wasn't kept can be decided."
+msgstr ""
+"Só é possível decidir sobre uma retenção no cartão com falha que não foi "
+"mantida."
+
+#: graphql/mutations.py
+msgid "This card hold has no retries left. Keep it or cancel it."
+msgstr ""
+"Esta retenção no cartão não tem mais novas tentativas. Mantenha-a ou cancele-"
+"a."
+
+#: graphql/mutations.py
+msgid "The target's date has come, so it can't take a hold any more."
+msgstr "A data do destino já chegou, então ele não pode mais ter uma retenção."
+
+#: graphql/mutations.py
+msgid "The target can't take a hold any more."
+msgstr "O destino não pode mais ter uma retenção."
+
+#: graphql/mutations.py
+msgid "Card holds can't be placed right now."
+msgstr "As retenções no cartão não podem ser feitas agora."
+
+#: graphql/mutations.py
+msgid "Only a failed card hold that wasn't kept can be retried."
+msgstr ""
+"Só é possível tentar novamente uma retenção no cartão com falha que não foi "
+"mantida."
+
+#: graphql/mutations.py
+msgid ""
+"Only a partially paid card hold that isn't being charged can be marked paid."
+msgstr ""
+"Só é possível marcar como paga uma retenção no cartão parcialmente paga que "
+"não esteja sendo cobrada."
 
 #: models.py
 msgid "entity type"
@@ -52,6 +176,510 @@ msgstr "assinatura"
 #: models.py
 msgid "subscriptions"
 msgstr "assinaturas"
+
+#: models.py
+msgid "Pending"
+msgstr "Pendente"
+
+#: models.py
+msgid "Paid"
+msgstr "Paga"
+
+#: models.py
+msgid "Failed"
+msgstr "Falhou"
+
+#: models.py
+msgid "status"
+msgstr "status"
+
+#: models.py
+msgid "currency"
+msgstr "moeda"
+
+#: models.py
+msgid "subtotal"
+msgstr "subtotal"
+
+#: models.py
+msgid "tax"
+msgstr "imposto"
+
+#: models.py
+msgid "total"
+msgstr "total"
+
+#: models.py
+msgid "remote invoice id"
+msgstr "id da fatura remota"
+
+#: models.py
+msgid "paid at"
+msgstr "paga em"
+
+#: models.py
+msgid "failed at"
+msgstr "falhou em"
+
+#: models.py
+msgid "purchase"
+msgstr "compra"
+
+#: models.py
+msgid "purchases"
+msgstr "compras"
+
+#: models.py
+msgid "remote product id"
+msgstr "id do produto remoto"
+
+#: models.py
+msgid "remote price id"
+msgstr "id do preço remoto"
+
+#: models.py
+msgid "description"
+msgstr "descrição"
+
+#: models.py
+msgid "unit amount"
+msgstr "preço unitário"
+
+#: models.py
+msgid "quantity"
+msgstr "quantidade"
+
+#: models.py
+msgid "amount"
+msgstr "valor"
+
+#: models.py
+msgid "purchase line"
+msgstr "linha da compra"
+
+#: models.py
+msgid "purchase lines"
+msgstr "linhas da compra"
+
+#: models.py
+msgid "Authorized"
+msgstr "Autorizada"
+
+#: models.py
+msgid "Released"
+msgstr "Liberada"
+
+#: models.py
+msgid "Captured"
+msgstr "Capturada"
+
+#: models.py
+msgid "Scheduled"
+msgstr "Agendada"
+
+#: models.py
+msgid "Card saved, charged on the date"
+msgstr "Cartão salvo, cobrado na data"
+
+#: models.py
+msgid "Credit"
+msgstr "Crédito"
+
+#: models.py
+msgid "Debit"
+msgstr "Débito"
+
+#: models.py
+msgid "Prepaid"
+msgstr "Pré-pago"
+
+#: models.py
+msgid "Unknown"
+msgstr "Desconhecido"
+
+#: models.py
+msgid "Never placed"
+msgstr "Nunca colocada"
+
+#: models.py
+msgid "Target cancelled"
+msgstr "Destino cancelado"
+
+#: models.py
+msgid "Target done with the card"
+msgstr "Destino concluído com o cartão"
+
+#: models.py
+msgid "Capture declined"
+msgstr "Captura recusada"
+
+#: models.py
+msgid "Released to charge afresh"
+msgstr "Liberada para cobrar novamente"
+
+#: models.py
+msgid "Authorization ended in Stripe"
+msgstr "Autorização encerrada no Stripe"
+
+#: models.py
+msgid "Target moved out of the window"
+msgstr "Destino movido para fora da janela"
+
+#: models.py
+msgid "Target can't take a hold now"
+msgstr "O destino não pode ter uma retenção agora"
+
+#: models.py
+msgid "The card declined the capture"
+msgstr "O cartão recusou a captura"
+
+#: models.py
+msgid "The authorization was cancelled outside capture()"
+msgstr "A autorização foi cancelada fora de capture()"
+
+#: models.py
+msgid "A charge that never finished, past Stripe's 24 hours"
+msgstr "Uma cobrança que nunca terminou, passadas as 24 horas da Stripe"
+
+#: models.py
+msgid "The target was cancelled with the difference still due"
+msgstr "O destino foi cancelado com a diferença ainda devida"
+
+#: models.py
+msgid "Unpaid"
+msgstr "Não pago"
+
+#: models.py
+msgid "Partially paid"
+msgstr "Parcialmente pago"
+
+#: models.py
+msgid "Stripe customer id"
+msgstr "id do cliente no Stripe"
+
+#: models.py
+msgid "target document"
+msgstr "documento de destino"
+
+#: models.py
+msgid "attempt id"
+msgstr "id da tentativa"
+
+#: models.py
+msgid "Stripe PaymentIntent id"
+msgstr "id do PaymentIntent no Stripe"
+
+#: models.py
+msgid "Stripe SetupIntent id"
+msgstr "id do SetupIntent no Stripe"
+
+#: models.py
+msgid "Stripe PaymentMethod id"
+msgstr "id do PaymentMethod no Stripe"
+
+#: models.py
+msgid "card brand"
+msgstr "bandeira do cartão"
+
+#: models.py
+msgid "card last four"
+msgstr "últimos quatro dígitos do cartão"
+
+#: models.py
+msgid "card expiry month"
+msgstr "mês de validade do cartão"
+
+#: models.py
+msgid "card expiry year"
+msgstr "ano de validade do cartão"
+
+#: models.py
+msgid "card funding"
+msgstr "tipo de cartão"
+
+#: models.py
+msgid "card fingerprint"
+msgstr "impressão digital do cartão"
+
+#: models.py
+msgid "estimated amount (cents)"
+msgstr "valor estimado (centavos)"
+
+#: models.py
+msgid "buffer (%)"
+msgstr "margem (%)"
+
+#: models.py
+msgid "amount held (cents)"
+msgstr "valor retido (centavos)"
+
+#: models.py
+msgid "expires at"
+msgstr "expira em"
+
+#: models.py
+msgid "hold on"
+msgstr "reter em"
+
+#: models.py
+msgid "failure code"
+msgstr "código de falha"
+
+#: models.py
+msgid "kept at"
+msgstr "mantida em"
+
+#: models.py
+msgid "kept by"
+msgstr "mantida por"
+
+#: models.py
+msgid "retry count"
+msgstr "número de novas tentativas"
+
+#: models.py
+msgid "last retried at"
+msgstr "última nova tentativa em"
+
+#: models.py
+msgid "last retried by"
+msgstr "última nova tentativa por"
+
+#: models.py
+msgid "placement key"
+msgstr "chave de colocação"
+
+#: models.py
+msgid "placement amount (cents)"
+msgstr "valor de colocação (centavos)"
+
+#: models.py
+msgid "placement claimed at"
+msgstr "colocação reivindicada em"
+
+#: models.py
+msgid "placement first sent at"
+msgstr "colocação enviada pela primeira vez em"
+
+#: models.py
+msgid "placement generation"
+msgstr "geração da colocação"
+
+#: models.py
+msgid "stray PaymentIntent ids"
+msgstr "ids de PaymentIntent órfãos"
+
+#: models.py
+msgid "previous PaymentIntent ids"
+msgstr "ids de PaymentIntent anteriores"
+
+#: models.py
+msgid "previous attempt ids"
+msgstr "ids de tentativa anteriores"
+
+#: models.py
+msgid "release confirmed at"
+msgstr "liberação confirmada em"
+
+#: models.py
+msgid "release requested at"
+msgstr "liberação solicitada em"
+
+#: models.py
+msgid "captured amount (cents)"
+msgstr "valor capturado (centavos)"
+
+#: models.py
+msgid "captured at"
+msgstr "capturada em"
+
+#: models.py
+msgid "requested amount (cents)"
+msgstr "valor solicitado (centavos)"
+
+#: models.py
+msgid "capture sent at"
+msgstr "captura enviada em"
+
+#: models.py
+msgid "release reason"
+msgstr "motivo da liberação"
+
+#: models.py
+msgid "capture claimed at"
+msgstr "captura reivindicada em"
+
+#: models.py
+msgid "cancel sent for PaymentIntent"
+msgstr "cancelamento enviado para o PaymentIntent"
+
+#: models.py
+msgid "charge idempotency key"
+msgstr "chave de idempotência da cobrança"
+
+#: models.py
+msgid "charge claimed at"
+msgstr "cobrança reivindicada em"
+
+#: models.py
+msgid "charge generation"
+msgstr "geração da cobrança"
+
+#: models.py
+msgid "charged at"
+msgstr "cobrada em"
+
+#: models.py
+msgid "charge blocked reason"
+msgstr "motivo do bloqueio da cobrança"
+
+#: models.py
+msgid "charge PaymentIntent id"
+msgstr "id do PaymentIntent da cobrança"
+
+#: models.py
+msgid "charged amount (cents)"
+msgstr "valor cobrado (centavos)"
+
+#: models.py
+msgid "difference due (cents)"
+msgstr "diferença devida (centavos)"
+
+#: models.py
+msgid "difference idempotency key"
+msgstr "chave de idempotência da diferença"
+
+#: models.py
+msgid "difference claimed at"
+msgstr "diferença reivindicada em"
+
+#: models.py
+msgid "difference generation"
+msgstr "geração da diferença"
+
+#: models.py
+msgid "difference PaymentIntent id"
+msgstr "id do PaymentIntent da diferença"
+
+#: models.py
+msgid "difference charged at"
+msgstr "diferença cobrada em"
+
+#: models.py
+msgid "difference failure code"
+msgstr "código de falha da diferença"
+
+#: models.py
+msgid "payment status"
+msgstr "status do pagamento"
+
+#: models.py
+msgid "paid outside at"
+msgstr "pago fora do app em"
+
+#: models.py
+msgid "paid outside by"
+msgstr "pago fora do app por"
+
+#: models.py
+msgid "hold capture fee (cents)"
+msgstr "taxa da captura da retenção (centavos)"
+
+#: models.py
+msgid "difference charge fee (cents)"
+msgstr "taxa da cobrança da diferença (centavos)"
+
+#: models.py
+msgid "full charge fee (cents)"
+msgstr "taxa da cobrança integral (centavos)"
+
+#: models.py
+msgid "fee currency"
+msgstr "moeda da taxa"
+
+#: models.py
+msgid "card hold"
+msgstr "retenção no cartão"
+
+#: models.py
+msgid "card holds"
+msgstr "retenções no cartão"
+
+#: notifications.py
+#, python-format
+msgid "The card hold for %(target)s failed."
+msgstr "A retenção no cartão de %(target)s falhou."
+
+#: notifications.py
+#, python-format
+msgid ""
+"%(target)s was only partly paid: the charge above the hold was declined."
+msgstr ""
+"%(target)s foi pago só em parte: a cobrança acima da retenção foi recusada."
+
+#: plugin.py
+msgid ""
+"Card holds: how many times staff may retry a failed off-session hold on the "
+"same card. 0 turns retrying off: a failed hold is final."
+msgstr ""
+"Retenções no cartão: quantas vezes a equipe pode tentar novamente uma "
+"retenção fora de sessão com falha, no mesmo cartão. 0 desativa as novas "
+"tentativas: uma retenção com falha é definitiva."
+
+#: purchases.py
+msgid "At least one item is required."
+msgstr "É necessário pelo menos um item."
+
+#: purchases.py
+#, python-format
+msgid "A purchase can have at most %(max)s items."
+msgstr "Uma compra pode ter no máximo %(max)s itens."
+
+#: purchases.py
+msgid "Each product can appear only once; set its quantity instead."
+msgstr "Cada produto pode aparecer só uma vez; informe a quantidade."
+
+#: purchases.py
+msgid "Quantity must be a whole number of 1 or more."
+msgstr "A quantidade deve ser um número inteiro igual ou maior que 1."
+
+#: purchases.py
+#, python-format
+msgid "Quantity can be at most %(max)s."
+msgstr "A quantidade pode ser no máximo %(max)s."
+
+#: purchases.py
+#, python-format
+msgid "Product not available: %(id)s"
+msgstr "Produto indisponível: %(id)s"
+
+#: purchases.py
+#, python-format
+msgid "Product has no price: %(id)s"
+msgstr "O produto não tem preço: %(id)s"
+
+#: purchases.py
+#, python-format
+msgid "Product is not sold as a one-time purchase: %(id)s"
+msgstr "O produto não é vendido como compra avulsa: %(id)s"
+
+#: purchases.py
+#, python-format
+msgid "Product has no fixed price: %(id)s"
+msgstr "O produto não tem preço fixo: %(id)s"
+
+#: purchases.py
+#, python-format
+msgid "The price of %(id)s has changed. Review the order and try again."
+msgstr "O preço de %(id)s mudou. Revise o pedido e tente novamente."
+
+#: purchases.py
+msgid "All products in one purchase must use the same currency."
+msgstr "Todos os produtos de uma compra devem usar a mesma moeda."
+
+#: purchases.py
+msgid "The payment method does not belong to the customer."
+msgstr "O método de pagamento não pertence ao cliente."
 
 #: serializers.py
 msgid "Stripe price ID"
@@ -103,6 +731,10 @@ msgstr "Nada para atualizar."
 msgid "Failed to update subscription in Stripe"
 msgstr "Falha ao atualizar assinatura no Stripe"
 
+#: serializers.py views.py
+msgid "Entity not found"
+msgstr "Entidade não encontrada"
+
 #: serializers.py
 msgid "Entity does not have a target with an email field."
 msgstr "A entidade não possui um alvo com campo de e-mail."
@@ -128,5 +760,5 @@ msgid "Customer not found"
 msgstr "Cliente não encontrado"
 
 #: views.py
-msgid "Entity not found"
-msgstr "Entidade não encontrada"
+msgid "The purchase could not be created. Please try again."
+msgstr "Não foi possível criar a compra. Tente novamente."
