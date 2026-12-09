@@ -8,6 +8,7 @@ from baseapp_core.graphql import RelayMutation, get_obj_from_relay_id, login_req
 from baseapp_core.models import DocumentId
 
 from ..permissions import ADD_REPORT_PERMISSION
+from ..services import MY_REPORT_ID_ANNOTATION, REPORTS_COUNT_ANNOTATION
 from ..utils import is_self_report
 from .object_types import ReportsInterface
 
@@ -28,11 +29,13 @@ class ReportCreate(RelayMutation):
     @classmethod
     @login_required
     def mutate_and_get_payload(cls, root, info, **input) -> "ReportCreate":
-        target = get_obj_from_relay_id(info, input.get("target_object_id"))
+        # Resolve through the target type's `get_node` so its view permission applies:
+        # a user can only report what they can see (e.g. a chat room they belong to).
+        target = get_obj_from_relay_id(info, input.get("target_object_id"), get_node=True)
         report_type = get_obj_from_relay_id(info, input.get("report_type_id"))
         report_subject = input.get("report_subject")
 
-        if not info.context.user.has_perm(ADD_REPORT_PERMISSION, target):
+        if target is None or not info.context.user.has_perm(ADD_REPORT_PERMISSION, target):
             raise GraphQLError(
                 str(_("You don't have permission to perform this action")),
                 extensions={"code": "permission_required"},
@@ -52,6 +55,11 @@ class ReportCreate(RelayMutation):
         )
 
         target.refresh_from_db()
+        # `get_node` may return a row annotated with the pre-report `reportsCount` /
+        # `myReport`; `refresh_from_db()` keeps annotations, so drop them and let the
+        # resolvers read the new values.
+        for annotation in (REPORTS_COUNT_ANNOTATION, MY_REPORT_ID_ANNOTATION):
+            vars(target).pop(annotation, None)
 
         return cls(
             report=ReportObjectType._meta.connection.Edge(node=report, cursor=offset_to_cursor(0)),

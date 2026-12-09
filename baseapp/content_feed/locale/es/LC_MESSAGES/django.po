@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-15 20:33+0000\n"
+"POT-Creation-Date: 2026-12-09 16:17+0000\n"
 "PO-Revision-Date: 2026-10-12 16:00+0000\n"
 "Last-Translator: BaseApp i18n <dev@tsl.io>\n"
 "Language-Team: Spanish\n"
@@ -45,6 +45,11 @@ msgstr "publicación"
 #: models.py
 msgid "content posts"
 msgstr "publicaciones"
+
+#: models.py
+#, python-format
+msgid "%(author)s: %(content)s"
+msgstr "%(author)s: %(content)s"
 
 #: models.py
 msgid "image"

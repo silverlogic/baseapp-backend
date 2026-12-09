@@ -4,6 +4,7 @@ import swapper
 from django.apps import apps
 from django.conf import settings
 from django.db import models
+from django.utils.text import Truncator
 from django.utils.translation import gettext_lazy as _
 from model_utils.models import TimeStampedModel
 
@@ -47,6 +48,14 @@ class AbstractContentPost(*inheritances, DocumentIdMixin, RelayModel, TimeStampe
         swappable = swapper.swappable_setting("baseapp_content_feed", "ContentPost")
         verbose_name = _("content post")
         verbose_name_plural = _("content posts")
+
+    def __str__(self) -> str:
+        # Shown in admin (e.g. as a report's target): the author and the start of the post.
+        author = getattr(self, "profile", None) or self.user
+        return _("%(author)s: %(content)s") % {
+            "author": author,
+            "content": Truncator(self.content).chars(50),
+        }
 
     @classmethod
     def get_graphql_object_type(cls) -> type["DjangoObjectType"]:
