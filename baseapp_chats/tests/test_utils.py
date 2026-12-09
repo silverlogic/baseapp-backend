@@ -189,7 +189,7 @@ def test_new_message_notification_links_to_default_room_url(settings) -> None:
 
     urls = _sent_notification_urls(room, message)
 
-    assert urls and set(urls) == {f"{settings.FRONT_URL}/chat?roomId={room.relay_id}"}
+    assert urls and set(urls) == {f"{settings.FRONT_URL}/rooms/{room.relay_id}"}
 
 
 def test_new_message_notification_uses_room_url_template(settings) -> None:
@@ -202,3 +202,39 @@ def test_new_message_notification_uses_room_url_template(settings) -> None:
     assert get_chat_room_url(room) == expected
     urls = _sent_notification_urls(room, message)
     assert urls and set(urls) == {expected}
+
+
+def test_chat_sender_not_notified(django_capture_on_commit_callbacks) -> None:
+    room = ChatRoomFactory()
+    sender = ProfileFactory()
+    receiver = ProfileFactory()
+    ChatRoomParticipantFactory(room=room, profile=sender)
+    ChatRoomParticipantFactory(room=room, profile=receiver)
+    message = MessageFactory(room=room, profile=sender)
+
+    with mock.patch("baseapp_notifications.tasks.send_push_notification.delay") as delay:
+        with django_capture_on_commit_callbacks(execute=True):
+            send_new_chat_message_notification(room, message, info=None)
+
+    notified_ids = {c.args[0] for c in delay.call_args_list}
+    receiver_user_ids = set(receiver.get_all_users().values_list("pk", flat=True))
+    assert receiver_user_ids
+    assert delay.called
+    assert notified_ids == receiver_user_ids
+
+
+def test_chat_push_profile_id_is_recipient_profile() -> None:
+    room = ChatRoomFactory()
+    participant = ChatRoomParticipantFactory(room=room, profile=ProfileFactory())
+    message = MessageFactory(room=room, profile=ProfileFactory(), content="y" * 150)
+
+    service = mock.Mock()
+    with mock.patch("baseapp_chats.utils.shared_services") as services:
+        services.get.return_value = service
+        send_new_chat_message_notification(room, message, info=None)
+
+    kwargs_list = [c.kwargs for c in service.send_notification.call_args_list]
+    mine = [k for k in kwargs_list if k["profile_id"] == participant.profile.relay_id]
+    assert mine
+    assert mine[0]["push_title"] == str(message.profile)
+    assert mine[0]["push_description"] == "y" * 99 + "…"

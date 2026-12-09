@@ -9,12 +9,15 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.db import transaction
 from django.db.models import QuerySet
+from django.utils.encoding import force_str
 from django.utils.module_loading import import_string
 from notifications.signals import notify
 
+from baseapp_core.i18n import user_language
 from baseapp_core.plugins import SharedServiceProvider
 
 from .groups import is_registered_verb
+from .push import build_push_extra, get_android_channel_id, get_sender_user_ids
 from .tasks import send_push_notification
 from .utils import (
     can_user_receive_notification,
@@ -115,6 +118,7 @@ class NotificationService(SharedServiceProvider):
         validate_email_options(email_options)
 
         notifications = []
+        sender_user_ids = get_sender_user_ids(sender)
         for user in get_recipients(recipient):
             notifications.extend(
                 self._send_to_recipient(
@@ -134,6 +138,7 @@ class NotificationService(SharedServiceProvider):
                     email_template=email_template,
                     email_context=email_context,
                     email_options=email_options,
+                    sender_user_ids=sender_user_ids,
                     **kwargs,
                 )
             )
@@ -157,6 +162,7 @@ class NotificationService(SharedServiceProvider):
         email_template=None,
         email_context=None,
         email_options=None,
+        sender_user_ids=frozenset(),
         **kwargs,
     ) -> list[tuple[Any, Any]]:
         NotificationSetting = swapper.load_model("baseapp_notifications", "NotificationSetting")
@@ -210,19 +216,50 @@ class NotificationService(SharedServiceProvider):
                 f"the {verb!r} notification email to user {recipient.pk}",
             )
 
-        if send_push and can_user_receive_notification(
-            recipient.id, verb, NotificationSetting.NotificationChannelTypes.PUSH
+        # The sender never gets a push for their own action (D21); in-app and email still apply.
+        if (
+            send_push
+            and recipient.pk not in sender_user_ids
+            and can_user_receive_notification(
+                recipient.id, verb, NotificationSetting.NotificationChannelTypes.PUSH
+            )
         ):
+            push_kwargs = {
+                key: value
+                for key, value in kwargs.items()
+                if key not in ("extra", "notification_url", "profile_id")
+            }
+            created = next(
+                (
+                    notification
+                    for _receiver, result in notifications
+                    for notification in (result if isinstance(result, (list, tuple)) else [result])
+                    if notification is not None
+                ),
+                None,
+            )
+            extra = build_push_extra(
+                notification=created,
+                verb=verb,
+                url=kwargs.get("notification_url"),
+                profile_id=kwargs.get("profile_id"),
+            )
+            # Callers pass lazy strings; render them for the recipient, not in the sender's
+            # request language or the worker's default one.
+            with user_language(recipient):
+                title = force_str(push_title) if push_title is not None else None
+                body = push_description or description
+                body = force_str(body) if body is not None else None
             # Queue after commit so the worker sees committed data and a rollback sends nothing.
             run_after_commit(
                 partial(
                     send_push_notification.delay,
                     recipient.id,
-                    push_title=push_title,
-                    push_description=push_description or description,
-                    # TO DO:
-                    # serialize all objects so devices can use this data if necessary
-                    **kwargs,
+                    push_title=title,
+                    push_description=body,
+                    extra=extra,
+                    android_channel_id=get_android_channel_id(verb),
+                    **push_kwargs,
                 ),
                 f"the {verb!r} push notification to user {recipient.pk}",
             )
