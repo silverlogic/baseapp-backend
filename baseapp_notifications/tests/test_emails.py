@@ -330,7 +330,9 @@ def test_failing_sender_after_commit_does_not_drop_other_callbacks(
     with patch("baseapp_notifications.tasks.send_push_notification.delay") as delay:
         with django_capture_on_commit_callbacks(execute=True):
             with transaction.atomic():
-                send_notification(sender=users[0], recipient=users, verb="event", description="Hi")
+                send_notification(
+                    sender=UserFactory(), recipient=users, verb="event", description="Hi"
+                )
                 transaction.on_commit(lambda: other_app_calls.append(True))
 
     assert FAILED_RECIPIENTS == [users[0]]

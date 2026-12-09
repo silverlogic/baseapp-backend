@@ -16,7 +16,8 @@ from .factories import NotificationFactory
 
 
 def test_to_app_path_strips_host() -> None:
-    assert to_app_path("https://app.example.com/chat?roomId=abc") == "/chat?roomId=abc"
+    assert to_app_path("https://app.example.com/rooms/abc") == "/rooms/abc"
+    assert to_app_path("https://app.example.com/posts?id=1") == "/posts?id=1"
 
 
 def test_to_app_path_keeps_path() -> None:
@@ -36,14 +37,14 @@ def test_build_push_extra_without_notification() -> None:
     extra = build_push_extra(
         notification=None,
         verb="CHATS.NEW_CHAT_MESSAGE",
-        url="https://x.com/chat?roomId=r",
+        url="https://x.com/rooms/r",
         profile_id="p",
     )
 
     assert extra == {
         "notification_id": None,
         "verb": "CHATS.NEW_CHAT_MESSAGE",
-        "url": "/chat?roomId=r",
+        "url": "/rooms/r",
         "profile_id": "p",
     }
 

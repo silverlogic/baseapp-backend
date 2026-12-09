@@ -169,7 +169,7 @@ def send_chatroom_update_system_messages(
             )
 
 
-DEFAULT_ROOM_URL_TEMPLATE = "{front_url}/chat?roomId={room_id}"
+DEFAULT_ROOM_URL_TEMPLATE = "{front_url}/rooms/{room_id}"
 
 
 def get_chat_room_url(room: Model) -> str:

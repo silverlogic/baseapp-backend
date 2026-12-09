@@ -189,7 +189,7 @@ def test_new_message_notification_links_to_default_room_url(settings) -> None:
 
     urls = _sent_notification_urls(room, message)
 
-    assert urls and set(urls) == {f"{settings.FRONT_URL}/chat?roomId={room.relay_id}"}
+    assert urls and set(urls) == {f"{settings.FRONT_URL}/rooms/{room.relay_id}"}
 
 
 def test_new_message_notification_uses_room_url_template(settings) -> None:
