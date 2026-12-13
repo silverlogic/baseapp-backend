@@ -7,6 +7,7 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 
 from baseapp_auth.utils.normalize_permission import normalize_permission
+from baseapp_core.swapper import get_swapped_permission
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
@@ -50,7 +51,9 @@ class PermissionsActionMixin:
                 )
 
         if perms:
-            results = {perm: user.has_perm(perm, instance) for perm in perms}
+            results = {
+                perm: user.has_perm(get_swapped_permission(perm), instance) for perm in perms
+            }
 
             return response.Response({"permissions": results})
 

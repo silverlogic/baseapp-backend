@@ -19,6 +19,7 @@ from rest_framework_nested.viewsets import NestedViewSetMixin
 from baseapp_auth.utils.normalize_permission import normalize_permission
 from baseapp_core.plugins import shared_services
 from baseapp_core.rest_framework.decorators import action
+from baseapp_core.swapper import get_swapped_permission
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
@@ -148,7 +149,9 @@ class UsersViewSet(
                     {"perm": _("Invalid permission format. Expected app_label.codename.")}
                 )
 
-            return response.Response({"permissions": {perm: user.has_perm(perm)}})
+            return response.Response(
+                {"permissions": {perm: user.has_perm(get_swapped_permission(perm))}}
+            )
 
         raw_perms = user.get_all_permissions()
         permissions_map = {

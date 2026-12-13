@@ -147,6 +147,16 @@ query {
 }
 ```
 
+A permission can also be named in full. Shared screens name it with BaseApp's own app label, for
+example `hasPerm(perm: "baseapp_profiles.change_profileuserrole")`. When the project swaps that
+model for its own (`BASEAPP_PROFILES_PROFILEUSERROLE_MODEL = "members.MemberRole"`), the name is
+read as the same permission of the swapped model, `members.change_memberrole`. A permission the
+model declares in `Meta.permissions` keeps its codename (`baseapp_profiles.use_profile` is read as
+`<profile app>.use_profile`). The answer is never wider than the swapped model's permission;
+anything else, including a model that is not swapped, is checked as named. The REST
+`users/me/permissions` and `users/<pk>/permissions` endpoints read names the same way and key the
+answer by the name you asked for.
+
 ### Utilities
 
 ## Demo

@@ -547,6 +547,46 @@ class TestUserPermission(ApiMixin):
         h.responseOk(r)
         assert r.data["permissions"]["admin.test_unique_perm"] is not True
 
+    def test_a_baseapp_named_permission_is_read_on_the_swapped_model(self, user_client) -> None:
+        # The project swaps ProfileUserRole out of baseapp_profiles; asking with BaseApp's
+        # label answers for the swapped model's permission, keyed as asked.
+        ProfileUserRole = swapper.load_model("baseapp_profiles", "ProfileUserRole")
+        asked = "baseapp_profiles.change_profileuserrole"
+        user_client.user.user_permissions.add(
+            Permission.objects.get(
+                content_type=ContentType.objects.get_for_model(ProfileUserRole),
+                codename=f"change_{ProfileUserRole._meta.model_name}",
+            )
+        )
+        r = user_client.get(self.reverse(), {"perm": asked})
+        h.responseOk(r)
+        assert r.data["permissions"] == {asked: True}
+
+    def test_a_baseapp_named_permission_is_not_granted_without_the_swapped_one(
+        self, user_client
+    ) -> None:
+        asked = "baseapp_profiles.change_profileuserrole"
+        r = user_client.get(self.reverse(), {"perm": asked})
+        h.responseOk(r)
+        assert r.data["permissions"] == {asked: False}
+
+
+class TestUserInstancePermissions(ApiMixin):
+    view_name = "users-permissions"
+
+    def test_a_permission_named_with_the_swapped_out_label_is_read_on_the_project_model(
+        self, user_client
+    ) -> None:
+        # The project swaps auth.User for its own model, so "auth.view_user_email" names that
+        # model's own declared permission: a user sees their own email, not someone else's.
+        asked = "auth.view_user_email"
+        own = user_client.get(self.reverse(kwargs={"pk": user_client.user.pk}), {"perm": asked})
+        other = user_client.get(self.reverse(kwargs={"pk": UserFactory().pk}), {"perm": asked})
+        h.responseOk(own)
+        h.responseOk(other)
+        assert own.data["permissions"] == {asked: True}
+        assert other.data["permissions"] == {asked: False}
+
 
 class TestUserPermissionList(ApiMixin):
     view_name = "user-permissions-list"
