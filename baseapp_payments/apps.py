@@ -1,5 +1,5 @@
 from importlib.util import find_spec
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from django.utils.translation import gettext_lazy as _
 
@@ -34,6 +34,13 @@ class PackageConfig(BaseAppConfig, GraphQLContributor):
         # extra gets the interface.
         if not card_holds_enabled() or find_spec("graphene_django") is None:
             return
-        from .graphql.interfaces import get_card_holds_interface
+        registry.register("CardHoldsInterface", _card_holds_interface)
 
-        registry.register("CardHoldsInterface", get_card_holds_interface)
+
+def _card_holds_interface() -> Any:
+    """Imported only when a schema asks for the interface: ``baseapp_core.graphql`` pulls in
+    SimpleJWT (the ``auth`` extra), which a project using card holds without GraphQL may
+    not have, and Django must still start."""
+    from .graphql.interfaces import get_card_holds_interface
+
+    return get_card_holds_interface()

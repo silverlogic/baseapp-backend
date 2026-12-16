@@ -668,6 +668,44 @@ class TestCaptureEdges:
         assert hold.release_reason == CardHold.ReleaseReason.CARD_RELEASED
         charge.assert_not_called()
 
+    @pytest.mark.parametrize("reason", ["cancelled", "abandoned", "card_released", ""])
+    def test_zero_on_a_release_stripe_hasnt_confirmed_waits(
+        self, order, fake_stripe, reason
+    ) -> None:
+        """Released (a target cancelled mid-placement, say) but the cancel isn't
+        confirmed: the authorization may still be live, so nothing is settled yet."""
+        hold = live_hold(fake_stripe, target=order)
+        CardHold.objects.filter(pk=hold.pk).update(
+            status=CardHold.Status.RELEASED, release_reason=reason
+        )
+        charge = Mock()
+
+        assert capture(hold.pk, 0, charge=charge).status == CaptureStatus.IN_PROGRESS
+        hold.refresh_from_db()
+        assert hold.payment_status == CardHold.PaymentStatus.UNPAID
+        CardHold.objects.filter(pk=hold.pk).update(release_confirmed_at=timezone.now())
+        assert capture(hold.pk, 0, charge=charge).status == CaptureStatus.NOTHING_DUE
+        charge.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "amount, recorded, expected",
+        [
+            (9_000, None, CaptureStatus.IN_PROGRESS),
+            (0, None, CaptureStatus.IN_PROGRESS),
+            (9_000, 9_000, CaptureStatus.CAPTURED),
+            (9_000, 8_000, CaptureStatus.NOT_CAPTURED),
+        ],
+        ids=["unknown", "unknown_zero", "same", "other"],
+    )
+    def test_a_captured_amount_that_cant_be_read_is_in_progress(
+        self, amount, recorded, expected
+    ) -> None:
+        """With no amount recorded and no PaymentIntent read, an exact capture
+        can't be vouched for."""
+        from baseapp_payments import holds
+
+        assert holds._captured(None, amount, recorded_cents=recorded).status == expected
+
     def test_zero_on_an_authorization_found_captured_or_cancelled_elsewhere(
         self, order, fake_stripe
     ) -> None:
@@ -824,3 +862,21 @@ class TestCardInUse:
 
         with django_assert_num_queries(1):
             in_use_payment_method_ids(holder)
+
+    def test_payment_method_in_use_is_whoever_placed_it(self, holder) -> None:
+        """The payment-methods route has the card id, not the hold's user."""
+        from baseapp_payments.holds import payment_method_in_use
+
+        CardHoldFactory(target=HoldableOrderFactory(), stripe_payment_method_id="pm_active")
+        CardHoldFactory(customer=holder, status="pending", stripe_payment_method_id="pm_placing")
+        CardHoldFactory(
+            target=HoldableOrderFactory(status=HoldableOrder.Status.CANCELLED),
+            stripe_payment_method_id="pm_cancelled",
+        )
+        CardHoldFactory(customer=holder, status="released", stripe_payment_method_id="pm_free")
+
+        assert payment_method_in_use("pm_active")
+        assert payment_method_in_use("pm_placing")
+        assert not payment_method_in_use("pm_cancelled")
+        assert not payment_method_in_use("pm_free")
+        assert not payment_method_in_use("pm_unknown")

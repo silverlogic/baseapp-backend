@@ -44,7 +44,8 @@ def deferral() -> Generator[None, None, None]:
 
 def due_hold(**fields: Any) -> Any:
     today = timezone.localdate()
-    order = HoldableOrderFactory(user=UserFactory(), target_date=today + datetime.timedelta(5))
+    # Four days out: with the default four-day window, its hold is placed today.
+    order = HoldableOrderFactory(user=UserFactory(), target_date=today + datetime.timedelta(4))
     return CardHoldFactory(
         target=order,
         status=CardHold.Status.SCHEDULED,
@@ -119,8 +120,10 @@ def test_a_sweep_racing_reschedule_places_once_and_reschedule_waits(fake_stripe)
 
     # The placement is under way: reschedule answers in_progress (its task retries)...
     assert racing.status == PlacementStatus.IN_PROGRESS
-    assert placing[0].status == PlacementStatus.PLACED
-    # ...and once it settled, moves the placed hold back to scheduled.
+    # ...and the placement, settling under the target's lock, sees the date left the
+    # window: the authorization isn't kept, it's released to be scheduled again...
+    assert placing[0].status == PlacementStatus.REFUSED
+    # ...which reschedule then finishes, once Stripe confirms the cancel.
     after = reschedule_hold(hold.pk)
     assert after.status == PlacementStatus.SCHEDULED
     hold.refresh_from_db()

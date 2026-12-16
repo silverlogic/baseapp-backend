@@ -262,8 +262,12 @@ class BaseHoldTarget:
         from .notifications import notify_hold_failed_in_app
 
         recipients = list(self.staff_recipients(target))
-        send_hold_failed_email(hold, target, recipients)
-        notify_hold_failed_in_app(hold, target, recipients)
+        # The in-app notice first, and the email whatever happens to it: an SMTP error must
+        # not leave staff with no word of the failure.
+        try:
+            notify_hold_failed_in_app(hold, target, recipients)
+        finally:
+            send_hold_failed_email(hold, target, recipients)
 
     def notify_partially_paid(self, target: Model, hold: Any) -> None:
         from .notifications import notify_partially_paid_in_app

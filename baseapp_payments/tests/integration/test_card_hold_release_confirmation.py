@@ -165,6 +165,24 @@ class TestSweepReDrive:
         assert fake_stripe.calls_to("PaymentIntent.cancel") == []
         assert refreshed(hold).release_confirmed_at is None
 
+    @pytest.mark.parametrize("reason", ["rescheduled", "not_holdable"])
+    def test_an_expired_hold_going_back_to_scheduled_is_still_re_driven(
+        self, holder, fake_stripe, reason
+    ) -> None:
+        """It only goes back to ``scheduled`` once Stripe confirms the cancel, and
+        expiry isn't confirmation: the sweep keeps asking."""
+        hold = released_unconfirmed(
+            fake_stripe,
+            holder,
+            expires_at=timezone.now() - datetime.timedelta(minutes=1),
+            release_reason=reason,
+        )
+
+        sweep_card_holds()
+
+        assert fake_stripe.status_of(hold.stripe_payment_intent_id) == "canceled"
+        assert refreshed(hold).release_confirmed_at is not None
+
     def test_releasing_an_expired_hold_still_asks_stripe(self, holder, fake_stripe) -> None:
         """M1: past its expiry the authorization may still be live: it is cancelled."""
         hold = released_unconfirmed(

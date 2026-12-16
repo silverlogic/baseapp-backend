@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING, Any
 
 import stripe
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.db import IntegrityError, transaction
 from django.db.models import F, Model, Q, Subquery
@@ -1101,6 +1102,7 @@ def _send_on_session(
     replayed_id = sending.stripe_payment_intent_id
     if replayed_id is not None and (
         sending.amount_cents != amount_cents
+        or (sending.currency or "").lower() != (currency or "").lower()
         or sending.stripe_payment_method_id != stripe_id(payment_method)
     ):
         # What Stripe answers a key resent with other parameters.
@@ -1470,7 +1472,16 @@ def _complete(
                 # Placed by a concurrent call for the same intent.
                 return PlacementResult(_placed_status(hold), target=hold.target, hold=hold)
 
-            if hold.status == CardHold.Status.PENDING:
+            if hold.status == CardHold.Status.PENDING and _attempt_linked_elsewhere(hold):
+                # The same attempt placed another target through the other kind of intent
+                # (a request whose date moved in or out of the window, overlapping this
+                # one): an attempt links one target, so this one is released.
+                result = PlacementResult(PlacementStatus.CHANGED)
+                hold.status = CardHold.Status.RELEASED
+                hold.release_reason = CardHold.ReleaseReason.ABANDONED
+                hold.save(update_fields=["status", "release_reason", "modified"])
+                send_on_commit(card_hold_released, hold_id=hold.pk)
+            elif hold.status == CardHold.Status.PENDING:
                 try:
                     with transaction.atomic():
                         return _link(
@@ -1512,6 +1523,23 @@ def _complete(
             abandon_setup(setup_intent_id)
         raise
     return result
+
+
+def _attempt_linked_elsewhere(hold: "AbstractCardHold") -> bool:
+    """Under the hold's lock: whether another row of its attempt is already linked. The
+    customer's row is locked first, so two links of one attempt (a PaymentIntent and a
+    SetupIntent each lock only their own hold) take turns and the second sees the first."""
+    if hold.attempt_id is None:
+        return False
+    CardHold = type(hold)
+    get_user_model()._default_manager.select_for_update().filter(pk=hold.customer_id).first()
+    attempt = str(hold.attempt_id)
+    return (
+        CardHold.objects.filter(customer_id=hold.customer_id, target_document__isnull=False)
+        .filter(Q(attempt_id=hold.attempt_id) | Q(previous_attempt_ids__contains=[attempt]))
+        .exclude(pk=hold.pk)
+        .exists()
+    )
 
 
 def _is_same_object(first: Model | None, second: Model | None) -> bool:
@@ -1800,6 +1828,12 @@ def _rearm(
     previous.last_retried_at = None
     previous.last_retried_by = None
     previous.charge_blocked_reason = ""
+    # A zero capture (or staff marking it paid outside) left the old attempt ``paid``; the
+    # new authorization owes its amount again, or a charge above it would skip the
+    # difference.
+    previous.payment_status = type(previous).PaymentStatus.UNPAID
+    previous.paid_outside_at = None
+    previous.paid_outside_by = None
     # The old authorization's capture: the new one hasn't been asked to capture anything.
     previous.capture_sent_at = None
     previous.requested_amount_cents = None
@@ -2674,11 +2708,15 @@ def capture(
 def _captured(
     intent: Any, amount_cents: int, *, recorded_cents: int | None = None
 ) -> CaptureResult:
-    """``captured`` when what the hold was captured for is ``amount_cents`` (or can't be
-    told); ``not_captured`` when it was another amount: this call took nothing."""
+    """``captured`` when what the hold was captured for is ``amount_cents``;
+    ``not_captured`` when it was another amount: this call took nothing. ``in_progress``
+    when the amount isn't known yet (Stripe couldn't be read): a later call answers once
+    reconciliation records it, rather than reporting an exact capture it can't vouch for."""
     received = recorded_cents
     if received is None and intent is not None:
         received = stripe_field(intent, "amount_received")
+    if received is None:
+        return CaptureResult(CaptureStatus.IN_PROGRESS, payment_intent=intent)
     if received and received != amount_cents:
         logger.warning(
             "PaymentIntent %s was captured for %s, not the %s asked",
@@ -3008,14 +3046,38 @@ def _charge_once(
     call charges again with a new key.
     """
     CardHold = _holds()
-    key, claimed_at, charged_at, blocked = (
+    key, claimed_at, charged_at, blocked, sent_amount, pending_intent_id = (
         CardHold.objects.filter(pk=card_hold_id)
-        .values_list("charge_key", "charge_claimed_at", "charged_at", "charge_blocked_reason")
+        .values_list(
+            "charge_key",
+            "charge_claimed_at",
+            "charged_at",
+            "charge_blocked_reason",
+            "charge_amount_cents",
+            "charge_payment_intent_id",
+        )
         .get()
     )
     if charged_at is not None:
         return CaptureResult(CaptureStatus.CHARGED)
     if not key or blocked:
+        return CaptureResult(CaptureStatus.NOT_CAPTURED)
+    if pending_intent_id:
+        # ``charge`` returned a PaymentIntent that hadn't succeeded yet. Running it again
+        # would only replay that first answer, so the PaymentIntent is read live instead.
+        return _settle_charge_intent(card_hold_id, key, retrieve_payment_intent(pending_intent_id))
+    if amount_cents is not None and sent_amount is not None and sent_amount != amount_cents:
+        # ``charge`` gets only the key, so a retry for another amount could charge that
+        # amount under the first one's key while the totals count the first. Refused
+        # until the first charge settles; once Stripe refuses it, any amount is charged
+        # with a new key.
+        logger.warning(
+            "Card hold %s: a charge of %s is unresolved with key %s; not charging %s",
+            card_hold_id,
+            sent_amount,
+            key,
+            amount_cents,
+        )
         return CaptureResult(CaptureStatus.NOT_CAPTURED)
     if claimed_at is None or claimed_at < timezone.now() - CHARGE_KEY_TTL:
         _block_charge(card_hold_id, CardHold.ChargeBlock.STALE_CHARGE)
@@ -3048,36 +3110,78 @@ def _charge_once(
             key,
         )
         raise
+    payment_intent_id = _charge_intent_id(result)
+    status = stripe_field(result, "status") if payment_intent_id else None
+    if status is not None and status != "succeeded":
+        return _settle_charge_intent(card_hold_id, key, result)
     _record_charge(card_hold_id, result)
     return CaptureResult(CaptureStatus.CHARGED, charge=result)
 
 
-def _record_charge(card_hold_id: int, result: Any) -> None:
-    """The project's ``charge`` returned: record ``charged_at`` and, when it returned the
-    PaymentIntent, its id, amount (else the amount asked stays, recorded at claim time)
-    and (when its balance transaction was expanded) Stripe's fee; the target is ``paid``.
-    Without a fee, the sweep reads it later."""
-    CardHold = _holds()
-    changes: dict[str, Any] = {"charged_at": timezone.now()}
+def _charge_intent_id(result: Any) -> str | None:
+    """The PaymentIntent id the project's ``charge`` returned, if it returned one."""
     # A StripeObject is no longer a dict since stripe-python 15: checking for dict alone
     # skipped every real PaymentIntent the project's charge returned.
     payment_intent_id = (
         stripe_id(result) if isinstance(result, (dict, stripe.StripeObject)) else None
     )
     if payment_intent_id and str(payment_intent_id).startswith("pi_"):
+        return str(payment_intent_id)
+    return None
+
+
+def _settle_charge_intent(card_hold_id: int, key: str, payment_intent: Any) -> CaptureResult:
+    """The full charge's PaymentIntent, as it is now. ``succeeded``: recorded, ``charged``.
+    Refused for good (``requires_payment_method``, ``canceled``): the claim is dropped,
+    ``declined``, and the next call charges with a new key. Anything else (``processing``,
+    ``requires_action``) isn't paid yet: its id is kept on the claim, nothing is marked
+    paid, and ``in_progress`` until a later call reads it settled."""
+    status = stripe_field(payment_intent, "status")
+    if status == "succeeded":
+        _record_charge(card_hold_id, payment_intent)
+        return CaptureResult(CaptureStatus.CHARGED, charge=payment_intent)
+    if status in TERMINAL_INTENT_STATUSES:
+        _drop_refused_charge(card_hold_id, key, RuntimeError(f"PaymentIntent {status}"))
+        return CaptureResult(CaptureStatus.DECLINED, charge=payment_intent)
+    _holds().objects.filter(pk=card_hold_id, charge_key=key, charged_at__isnull=True).update(
+        charge_payment_intent_id=stripe_id(payment_intent), modified=timezone.now()
+    )
+    logger.info(
+        "Card hold %s: the charge's PaymentIntent %s is %s; not paid yet",
+        card_hold_id,
+        stripe_id(payment_intent),
+        status,
+    )
+    return CaptureResult(CaptureStatus.IN_PROGRESS, charge=payment_intent)
+
+
+def _record_charge(card_hold_id: int, result: Any) -> None:
+    """The project's ``charge`` returned: record ``charged_at`` and, when it returned the
+    PaymentIntent, its id, amount (else the amount asked stays, recorded at claim time)
+    and (when its balance transaction was expanded) Stripe's fee; the target is ``paid``.
+    Without a fee, the sweep reads it later.
+
+    The payment fields and ``paid`` are written in one transaction: a worker stopping
+    between them would leave a charge that answers ``charged`` from ``charged_at`` with
+    the target never moved to ``paid``. The fee is stored after it, on its own."""
+    CardHold = _holds()
+    changes: dict[str, Any] = {"charged_at": timezone.now()}
+    payment_intent_id = _charge_intent_id(result)
+    if payment_intent_id:
         changes["charge_payment_intent_id"] = payment_intent_id
         amount = stripe_field(result, "amount_received") or stripe_field(result, "amount")
         if amount is not None:
             changes["charge_amount_cents"] = amount
-    CardHold.objects.filter(pk=card_hold_id, charged_at__isnull=True).update(**changes)
-    if "charge_payment_intent_id" in changes:
+    with transaction.atomic():
+        CardHold.objects.filter(pk=card_hold_id, charged_at__isnull=True).update(**changes)
+        _set_payment_status(
+            card_hold_id,
+            CardHold.PaymentStatus.PAID,
+            (CardHold.PaymentStatus.UNPAID,),
+            q=Q(charged_at__isnull=False),
+        )
+    if payment_intent_id:
         _store_fee(card_hold_id, "charge_fee_cents", result)
-    _set_payment_status(
-        card_hold_id,
-        CardHold.PaymentStatus.PAID,
-        (CardHold.PaymentStatus.UNPAID,),
-        q=Q(charged_at__isnull=False),
-    )
 
 
 def _drop_refused_charge(card_hold_id: int, key: str, error: Exception) -> None:
@@ -3089,6 +3193,7 @@ def _drop_refused_charge(card_hold_id: int, key: str, error: Exception) -> None:
         charge_key="",
         charge_claimed_at=None,
         charge_amount_cents=None,
+        charge_payment_intent_id=None,
         charge_generation=F("charge_generation") + 1,
         modified=timezone.now(),
     )
@@ -3196,6 +3301,11 @@ def _release_nothing_due(hold: "AbstractCardHold") -> CaptureResult:
             return CaptureResult(CaptureStatus.IN_PROGRESS)
         send_on_commit(card_hold_released, hold_id=hold.pk)
         return CaptureResult(CaptureStatus.NOTHING_DUE)
+    if hold.stripe_payment_intent_id and hold.release_confirmed_at is None:
+        # Released, but Stripe hasn't confirmed the cancel (one queued when the target was
+        # cancelled mid-placement, say): the authorization may still be live, so nothing
+        # is settled until it is.
+        return CaptureResult(CaptureStatus.IN_PROGRESS)
     if hold.release_reason in CardHold.BACK_TO_SCHEDULED_REASONS:
         if hold.release_confirmed_at is None or not CardHold.objects.filter(
             pk=hold.pk,
@@ -3521,10 +3631,14 @@ def _difference_outcome(card_hold_id: int, key: str, intent: Any) -> CaptureResu
     return CaptureResult(CaptureStatus.PARTIALLY_PAID, payment_intent=intent)
 
 
+@transaction.atomic
 def _record_difference(card_hold_id: int, key: str, intent: Any) -> bool:
     """The difference claimed with ``key`` was charged: record its PaymentIntent, when,
     and its fee (when known), and the target is ``paid``. Whether this call recorded it
-    (a webhook and the call itself may both try; one does)."""
+    (a webhook and the call itself may both try; one does).
+
+    One transaction, so ``difference_charged_at`` never commits without ``paid``: the next
+    capture answers ``paid`` from the timestamp and would never move the status."""
     CardHold = _holds()
     now = timezone.now()
     changes: dict[str, Any] = {
@@ -3550,12 +3664,17 @@ def _record_difference(card_hold_id: int, key: str, intent: Any) -> bool:
     return True
 
 
+@transaction.atomic
 def _difference_refused(card_hold_id: int, key: str, code: str) -> bool:
     """Stripe definitely refused the difference claimed with ``key``: nothing was taken
     for it. The claim is dropped and ``difference_generation`` bumped in one statement;
     the target is ``partially_paid`` (the hold's capture stays), and
     ``difference_charge_failed`` is sent once for this refusal. Whether this call
-    recorded it."""
+    recorded it.
+
+    One transaction: a worker stopping between dropping the claim and ``partially_paid``
+    would otherwise leave an ``unpaid`` row with no claim, which the sweep charges again
+    with a new key though nobody asked, and the refusal notices would be lost."""
     CardHold = _holds()
     if not CardHold.objects.filter(
         pk=card_hold_id, difference_key=key, difference_charged_at__isnull=True
@@ -3607,7 +3726,7 @@ def _reconcile_difference(hold: "AbstractCardHold") -> CaptureResult:
     key = hold.difference_key
     try:
         found = find_difference_payment_intents(hold)
-    except stripe.StripeError:
+    except (stripe.StripeError, DifferenceLookupInconclusive):
         logger.warning("Could not look up card hold %s's difference", hold.pk, exc_info=True)
         return CaptureResult(CaptureStatus.IN_PROGRESS)
     statuses = [stripe_field(pi, "status") for pi in found]
@@ -3955,7 +4074,14 @@ def _claim_placement(card_hold_id: int) -> "_PlacementClaim | PlacementResult | 
                 return PlacementResult(PlacementStatus.REFUSED, target=target, hold=hold)
             if reason is not None:
                 return PlacementResult(PlacementStatus.REFUSED, target=target, hold=hold)
-            if hold.hold_on is not None and hold.hold_on > _today():
+            # Read from the target now, not the stored day: its date may have moved while
+            # an earlier key was being settled (a reschedule that answered ``in_progress``
+            # and gave up), and a fresh key must not place weeks before the new window.
+            hold_on = hold_on_for(adapter, target)
+            if hold.hold_on != hold_on:
+                hold.hold_on = hold_on
+                hold.save(update_fields=["hold_on", "modified"])
+            if hold_on > _today():
                 return PlacementResult(PlacementStatus.SCHEDULED, target=target, hold=hold)
             estimated, buffer, amount = price(adapter, target, _card_of_hold(hold))
             if amount <= 0:
@@ -4164,6 +4290,12 @@ def _settle_locked(
     CardHold = type(hold)
     succeeded = failure is None
     reason = _why_not_holdable(adapter, target)
+    if succeeded and reason is None and _too_early_for(adapter, target, payment_intent):
+        # The target's date moved out of the window while this placement was in flight
+        # (its reschedule answered ``in_progress`` and may have given up). Cancelled, confirmed, and the row
+        # goes back to ``scheduled`` for the new date, as a rescheduled hold does.
+        _release_new_authorization(hold, payment_intent, CardHold.ReleaseReason.RESCHEDULED)
+        return PlacementResult(PlacementStatus.REFUSED, target=target, hold=hold)
     if succeeded and reason is None:
         hold.stripe_payment_intent_id = payment_intent_id
         hold.status = CardHold.Status.AUTHORIZED
@@ -4198,6 +4330,15 @@ def _settle_locked(
         # Nothing is held on it; cancelled so it doesn't linger in Stripe.
         transaction.on_commit(lambda: cancel_payment_intent_quietly(payment_intent_id), robust=True)
     return PlacementResult(PlacementStatus.DECLINED, target=target, hold=hold)
+
+
+def _too_early_for(adapter: HoldTarget | None, target: Model | None, payment_intent: Any) -> bool:
+    """Whether an authorization that just settled is for a date that has since moved out
+    of the window. Not whether it lapses before the date: a card whose authorizations are
+    shorter than the window would then be placed and released again on every sweep."""
+    if adapter is None or target is None:
+        return False
+    return deferred_hold_on(adapter, target) is not None
 
 
 def _release_new_authorization(hold: "AbstractCardHold", payment_intent: Any, reason: str) -> None:
@@ -4292,6 +4433,11 @@ def find_hold_payment_intents(hold: "AbstractCardHold") -> list[Any]:
     )
 
 
+class DifferenceLookupInconclusive(Exception):
+    """Stripe's Search found no difference PaymentIntent and there was no customer to list
+    them for, so its absence couldn't be confirmed."""
+
+
 def find_difference_payment_intents(hold: "AbstractCardHold") -> list[Any]:
     """The difference PaymentIntents in Stripe sent with ``hold``'s outstanding
     ``difference_key``: Search on ``metadata['difference_key']``, else the customer's
@@ -4299,9 +4445,15 @@ def find_difference_payment_intents(hold: "AbstractCardHold") -> list[Any]:
     module's own lookup, never ``BASEAPP_PAYMENTS_CARD_HOLD_LOOKUP``: a project's lookup
     written for authorizations could miss a succeeded payment, and the difference would
     then be charged twice."""
-    found = _search_metadata(
-        hold, "difference_key", hold.difference_key, hold.difference_claimed_at or hold.created
-    )
+    since = hold.difference_claimed_at or hold.created
+    found = _search_metadata(hold, "difference_key", hold.difference_key, since)
+    if not found:
+        # Search can miss recent writes, and an empty answer here lets the caller charge
+        # again with a new key: absence is confirmed by listing the customer's
+        # PaymentIntents, which reads current data. With no customer to list, it can't be.
+        if not hold.stripe_customer_id:
+            raise DifferenceLookupInconclusive(hold.pk)
+        found = _list_metadata(hold, "difference_key", hold.difference_key, since)
     return [
         payment_intent
         for payment_intent in found
@@ -4329,7 +4481,15 @@ def _search_metadata(
         )
     if not hold.stripe_customer_id:
         return []
-    listed = stripe_api.PaymentIntent.list(
+    return _list_metadata(hold, field, value, since)
+
+
+def _list_metadata(
+    hold: "AbstractCardHold", field: str, value: str, since: datetime.datetime
+) -> list[Any]:
+    """The hold's customer's PaymentIntents created since ``since`` (less
+    :data:`LOOKUP_MARGIN`) whose ``metadata[field]`` is ``value``."""
+    listed = utils.get_stripe().PaymentIntent.list(
         customer=hold.stripe_customer_id,
         created={"gte": int((since - LOOKUP_MARGIN).timestamp())},
         expand=LOOKUP_EXPAND,
@@ -4399,7 +4559,8 @@ def _placement_outstanding(hold: "AbstractCardHold", payment_intent: Any) -> boo
         and bool(hold.placement_key)
         and stripe_id(payment_intent) not in (hold.previous_payment_intent_ids or [])
         and stripe_field(payment_intent, "amount") == hold.placement_amount_cents
-        and stripe_field(payment_intent, "currency") == hold.currency
+        # Stripe answers in lowercase; a row saved as "USD" is the same currency.
+        and (stripe_field(payment_intent, "currency") or "").lower() == hold.currency.lower()
     )
 
 
@@ -5234,6 +5395,19 @@ def card_in_use(user: "AbstractBaseUser", payment_method_id: str) -> bool:
     return payment_method_id in in_use_payment_method_ids(user)
 
 
+def payment_method_in_use(payment_method_id: str) -> bool:
+    """Whether any hold still needs this PaymentMethod, whoever placed it (the rule of
+    :func:`in_use_payment_method_ids`). A PaymentMethod belongs to one Stripe customer, so
+    the id alone says whose it is: the payment-methods route refuses to detach it."""
+    CardHold = _holds()
+    being_placed = Q(target_document__isnull=True, status=CardHold.Status.PENDING)
+    return (
+        CardHold.objects.filter(stripe_payment_method_id=payment_method_id)
+        .filter(_active_targets_q() | being_placed)
+        .exists()
+    )
+
+
 __all__ = [
     "CHARGE_KEY_TTL",
     "DIFFERENCE_KIND",
@@ -5258,6 +5432,7 @@ __all__ = [
     "charge_idempotency_key",
     "charged_later",
     "card_in_use",
+    "payment_method_in_use",
     "clear_release_in_flight",
     "claim_orphan",
     "complete_on_session",

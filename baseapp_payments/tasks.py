@@ -177,7 +177,8 @@ def reconcile_card_hold(self, card_hold_id: int, payment_intent_id: str | None =
     (``holds.reconcile_payment_intent``). Without (queued by the sweep): close an
     on-session create that got no usable answer for 23 hours, cancelling what a lookup
     finds (``holds.reconcile_stale_send``). Stripe's transient errors are retried with
-    exponential backoff, up to 12 times.
+    exponential backoff, up to 12 times; then a new run is queued for later, so the work
+    is never dropped while Stripe is unreachable.
     """
     if not _active():
         return
@@ -190,7 +191,15 @@ def reconcile_card_hold(self, card_hold_id: int, payment_intent_id: str | None =
             reconcile_payment_intent(card_hold_id, payment_intent_id)
     except RETRYABLE_STRIPE_ERRORS as error:
         if self.request.retries >= RELEASE_MAX_RETRIES:
-            logger.error("Gave up reconciling card hold %s with Stripe", card_hold_id)
+            # The webhook already answered 200, so Stripe won't send the event again, and
+            # no sweep picks up an authorized hold on an active target: dropping this would
+            # leave a hold Stripe captured recorded as ``authorized``. A new run starts
+            # later, and keeps doing so until Stripe answers.
+            logger.error(
+                "Still can't reconcile card hold %s with Stripe; trying again later",
+                card_hold_id,
+            )
+            _reconcile_later(card_hold_id, payment_intent_id)
             return
         raise self.retry(
             exc=error,
@@ -199,6 +208,19 @@ def reconcile_card_hold(self, card_hold_id: int, payment_intent_id: str | None =
             countdown=backoff_countdown(self.request.retries),
             max_retries=RELEASE_MAX_RETRIES,
         )
+
+
+def _reconcile_later(card_hold_id: int, payment_intent_id: str | None) -> None:
+    """Queue a new :func:`reconcile_card_hold` run, starting its retries over, after the
+    longest backoff."""
+    try:
+        reconcile_card_hold.apply_async(
+            args=[card_hold_id],
+            kwargs={"payment_intent_id": payment_intent_id},
+            countdown=MAX_RETRY_COUNTDOWN,
+        )
+    except Exception:
+        logger.exception("Could not queue reconcile_card_hold for %s again", card_hold_id)
 
 
 @shared_task
@@ -339,6 +361,9 @@ def sweep_card_holds() -> None:
         )
         .filter(
             Q(expires_at__gt=now)
+            # Expiry isn't confirmation (Stripe may report it captured), and these rows only
+            # go back to ``scheduled`` once Stripe confirms the cancel: kept checking.
+            | Q(release_reason__in=CardHold.BACK_TO_SCHEDULED_REASONS)
             | Q(expires_at__isnull=True, created__gt=now - UNCONFIRMED_WITHOUT_EXPIRY)
         )
         .values_list("pk", "stripe_payment_intent_id")

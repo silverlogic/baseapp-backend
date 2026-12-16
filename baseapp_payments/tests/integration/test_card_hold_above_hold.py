@@ -38,7 +38,7 @@ from ..fakes import (
     idempotency_error,
     project_charge,
 )
-from ..helpers import grant_card_hold_perm
+from ..helpers import grant_card_hold_perm, stripe_list
 
 CardHold = swapper.load_model("baseapp_payments", "CardHold")
 
@@ -1136,13 +1136,43 @@ class TestStaleDifferenceLookup:
         ((_args, listed),) = fake_stripe.calls_to("PaymentIntent.list")
         assert listed["customer"] == STRIPE_CUSTOMER_ID
 
-    def test_without_a_customer_nothing_is_listed(self, order, fake_stripe) -> None:
-        from baseapp_payments.holds import find_difference_payment_intents
+    def test_a_difference_search_hasnt_indexed_yet_is_found_by_listing(
+        self, order, fake_stripe
+    ) -> None:
+        """Search lags behind writes; an empty answer is confirmed by listing the
+        customer's payments, which find the succeeded difference: never charged twice."""
+        hold = live_hold(fake_stripe, target=order)
+        fake_stripe.fail_behind_next()
+        with pytest.raises(stripe.APIError):
+            capture(hold.pk, 12_000, charge=Mock())
+        stale_claim(hold)
+        fake_stripe.prune_keys()
+
+        with patch.object(fake_stripe.PaymentIntent, "search", return_value=stripe_list([])):
+            result = capture(hold.pk, 12_000, charge=Mock())
+
+        assert result.status == CaptureStatus.PAID
+        (difference,) = differences(fake_stripe)
+        assert result.payment_intent.metadata["difference_key"] == difference["idempotency_key"]
+        ((_args, listed),) = fake_stripe.calls_to("PaymentIntent.list")
+        assert listed["customer"] == STRIPE_CUSTOMER_ID
+        hold = reloaded(hold)
+        assert hold.payment_status == CardHold.PaymentStatus.PAID
+        assert hold.difference_charged_at is not None and hold.difference_generation == 0
+
+    def test_without_a_customer_absence_cannot_be_confirmed(self, order, fake_stripe) -> None:
+        """Nothing to list means nothing proves the difference wasn't charged: the caller
+        must wait, not charge again with a new key."""
+        from baseapp_payments.holds import (
+            DifferenceLookupInconclusive,
+            find_difference_payment_intents,
+        )
 
         hold = CardHoldFactory(target=order, stripe_customer_id="", difference_key="k")
         fake_stripe.fail_next("PaymentIntent.search", stripe.InvalidRequestError("No", None))
 
-        assert find_difference_payment_intents(hold) == []
+        with pytest.raises(DifferenceLookupInconclusive):
+            find_difference_payment_intents(hold)
         assert fake_stripe.calls_to("PaymentIntent.list") == []
 
 
@@ -1527,17 +1557,25 @@ class TestChargeTotals:
         totals = CardHold.objects.with_payment_totals().get(pk=hold.pk)
         assert totals.paid_cents == 12_500
 
-    def test_a_resumed_charge_keeps_the_amount_its_key_was_sent_for(
+    def test_an_unanswered_charge_is_resumed_only_for_the_amount_its_key_was_sent_for(
         self, order, fake_stripe
     ) -> None:
+        """``charge`` gets only the key, so another amount under it could charge
+        that amount while the totals count the first: refused until it settles."""
         hold = CardHoldFactory(
             target=order, status=CardHold.Status.SAVED, stripe_payment_intent_id=None
         )
         with pytest.raises(stripe.APIConnectionError):
             capture(hold.pk, 12_000, charge=Mock(side_effect=connection_error()))
+        key = reloaded(hold).charge_key
+        other = Mock(return_value=None)
 
-        capture(hold.pk, 12_500, charge=Mock(return_value=None))
+        assert capture(hold.pk, 12_500, charge=other).status == CaptureStatus.NOT_CAPTURED
+        other.assert_not_called()
+        same = Mock(return_value=None)
+        assert capture(hold.pk, 12_000, charge=same).status == CaptureStatus.CHARGED
 
+        same.assert_called_once_with(idempotency_key=key)
         assert reloaded(hold).charge_amount_cents == 12_000
 
 

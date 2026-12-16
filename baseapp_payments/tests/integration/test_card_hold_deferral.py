@@ -551,6 +551,21 @@ class TestPlacingAheadOfTheDate:
         assert creates(fake_stripe) == []
         assert reload(hold).status == CardHold.Status.SCHEDULED
 
+    def test_a_due_hold_whose_date_moved_out_gets_its_new_day_not_a_placement(
+        self, holder, fake_stripe, deferral
+    ) -> None:
+        """No key yet and its stored day is today, but the target's date moved out
+        since (a reschedule that answered in_progress and gave up): the day is read from
+        the target, so nothing is authorized weeks early."""
+        hold = due(holder)
+        HoldableOrder.objects.filter(pk=hold.target.pk).update(target_date=days(20))
+
+        assert place_scheduled(hold.pk).status == PlacementStatus.SCHEDULED
+
+        hold = reload(hold)
+        assert hold.hold_on == days(16) and hold.placement_key == ""
+        assert creates(fake_stripe) == []
+
     def test_a_target_outside_filter_holdable_isnt_placed(
         self, holder, fake_stripe, deferral
     ) -> None:
@@ -841,6 +856,58 @@ class TestAFailedHoldIsFinal:
         assert hold.status == CardHold.Status.SCHEDULED
         assert hold.stripe_payment_intent_id is None and hold.expires_at is None
         assert hold.previous_payment_intent_ids == [payment_intent_id]
+
+    @pytest.mark.parametrize(
+        "moved_to, lasts, expected",
+        [
+            (20, None, PlacementStatus.REFUSED),
+            # Kept on purpose: releasing it would place and release again every sweep for
+            # a card whose authorizations are shorter than the window.
+            (None, datetime.timedelta(days=2), PlacementStatus.PLACED),
+            (None, None, PlacementStatus.PLACED),
+        ],
+        ids=["date_left_the_window", "lapses_before_the_date", "still_covers_it"],
+    )
+    def test_a_placement_settling_after_its_date_moved_is_released_rescheduled(
+        self,
+        holder,
+        fake_stripe,
+        deferral,
+        django_capture_on_commit_callbacks,
+        moved_to,
+        lasts,
+        expected,
+    ) -> None:
+        """The date moved out of the window while the create was in flight: cancelled
+        and released ``rescheduled``, not kept authorized."""
+        hold = due(holder)
+        if lasts is not None:
+            fake_stripe.capture_before = int((timezone.now() + lasts).timestamp())
+        real = holds._create_off_session
+
+        def date_moves_meanwhile(claimed) -> tuple:
+            answer = real(claimed)
+            if moved_to is not None:
+                HoldableOrder.objects.filter(pk=hold.target.pk).update(target_date=days(moved_to))
+            return answer
+
+        with (
+            patch.object(holds, "_create_off_session", side_effect=date_moves_meanwhile),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            assert place_scheduled(hold.pk).status == expected
+
+        hold = reload(hold)
+        (payment_intent_id,) = fake_stripe.intents
+        assert hold.stripe_payment_intent_id == payment_intent_id
+        if expected == PlacementStatus.PLACED:
+            assert hold.status == CardHold.Status.AUTHORIZED
+            assert fake_stripe.status_of(payment_intent_id) == "requires_capture"
+        else:
+            assert hold.status == CardHold.Status.RELEASED
+            assert hold.release_reason == CardHold.ReleaseReason.RESCHEDULED
+            assert fake_stripe.status_of(payment_intent_id) == "canceled"
+            assert hold.release_confirmed_at is not None
 
     def test_an_unconfirmed_not_holdable_release_is_never_charged_and_is_re_driven(
         self, holder, fake_stripe, deferral

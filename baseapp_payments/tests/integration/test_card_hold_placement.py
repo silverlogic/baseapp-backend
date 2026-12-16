@@ -279,6 +279,21 @@ class TestIdempotency:
 
         assert result.status == PlacementStatus.CHANGED
 
+    def test_the_same_key_with_another_currency_is_changed(
+        self, holder, attempt_id, fake_stripe
+    ) -> None:
+        """The attempt's row was sent in ``usd``; a replay in another currency is
+        what Stripe refuses for the key, whatever its case."""
+        fake_stripe.next_outcome = ["requires_action"]
+        place(holder, new_order(holder), attempt_id)
+
+        changed = place(holder, new_order(holder), attempt_id, currency="eur")
+        same = place(holder, new_order(holder), attempt_id, currency="USD")
+
+        assert changed.status == PlacementStatus.CHANGED
+        assert same.status == PlacementStatus.REQUIRES_ACTION
+        assert len(fake_stripe.calls_to("PaymentIntent.create")) == 1
+
     def test_no_answer_is_retried_once_with_the_same_key(
         self, holder, attempt_id, fake_stripe
     ) -> None:
@@ -730,6 +745,43 @@ class TestUnderTheLock:
         assert result.status == PlacementStatus.PLACED
         assert result.target == order
         assert fake_stripe.calls_to("PaymentIntent.cancel") == []
+
+    @pytest.mark.parametrize("same_attempt", [True, False], ids=["same_attempt", "another"])
+    def test_an_attempt_already_linked_elsewhere_links_nothing_more(
+        self, holder, attempt_id, fake_stripe, django_capture_on_commit_callbacks, same_attempt
+    ) -> None:
+        """The attempt linked another target through its other intent (a saved card
+        for a date that moved out of the window): this hold is released, not linked."""
+        payment_intent_id = self.authorized(holder, attempt_id, fake_stripe)
+        elsewhere = CardHoldFactory(
+            target=HoldableOrderFactory(user=holder),
+            status=CardHold.Status.SCHEDULED,
+            stripe_payment_intent_id=None,
+            attempt_id=attempt_id if same_attempt else uuid.uuid4(),
+        )
+        order = new_order(holder)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            # Through _complete directly: find_placed would short-circuit first.
+            result = holds._complete(
+                payment_intent=holds.retrieve_payment_intent(payment_intent_id),
+                link=saving(order),
+                target=order,
+                expected_amount_cents=10_000,
+            )
+
+        hold = CardHold.objects.get(stripe_payment_intent_id=payment_intent_id)
+        if same_attempt:
+            assert result.status == PlacementStatus.CHANGED
+            assert order.pk is None
+            assert hold.status == CardHold.Status.RELEASED and hold.target_document_id is None
+            assert hold.release_reason == CardHold.ReleaseReason.ABANDONED
+            assert fake_stripe.status_of(payment_intent_id) == "canceled"
+        else:
+            assert result.status == PlacementStatus.PLACED and result.target == order
+            assert hold.status == CardHold.Status.AUTHORIZED
+            assert fake_stripe.status_of(payment_intent_id) == "requires_capture"
+        assert CardHold.objects.get(pk=elsewhere.pk).status == CardHold.Status.SCHEDULED
 
     def test_only_pending_holds_are_linked(
         self, holder, attempt_id, fake_stripe, django_capture_on_commit_callbacks

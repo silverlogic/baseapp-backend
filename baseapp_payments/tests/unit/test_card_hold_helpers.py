@@ -2,8 +2,10 @@
 
 import ast
 import datetime
+from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -459,6 +461,37 @@ class TestDeferredHelpers:
         # A one-shot iterable of recipients reaches both channels whole.
         assert sent == [("hold", "target", ["staff"])]
         assert notified == [("hold", "target", ["staff"])]
+
+    @pytest.mark.parametrize("failing", ["email", "in_app"])
+    def test_one_channel_failing_never_silences_the_other(self, failing) -> None:
+        """An SMTP error (or a failing in-app notice) still leaves staff told the
+        other way, and the error propagates."""
+        sent = []
+        notified = []
+
+        def channel(name: str, heard: list) -> Callable[..., None]:
+            def send(*args: Any) -> None:
+                if failing == name:
+                    raise RuntimeError(f"{name} down")
+                heard.append(args)
+
+            return send
+
+        with (
+            patch.object(BaseHoldTarget, "staff_recipients", return_value=["staff"]),
+            patch(
+                "baseapp_payments.emails.send_hold_failed_email", side_effect=channel("email", sent)
+            ),
+            patch(
+                "baseapp_payments.notifications.notify_hold_failed_in_app",
+                side_effect=channel("in_app", notified),
+            ),
+            pytest.raises(RuntimeError, match=f"{failing} down"),
+        ):
+            BaseHoldTarget().notify_hold_failed("target", "hold")
+
+        other = notified if failing == "email" else sent
+        assert other == [("hold", "target", ["staff"])]
 
     def test_the_base_adapter_notifies_staff_of_a_partly_paid_hold(self) -> None:
         notified = []

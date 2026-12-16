@@ -3,7 +3,7 @@
 import datetime
 import uuid
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 import swapper
@@ -102,6 +102,44 @@ class TestRearm:
         hold = CardHold.objects.get()
         assert hold.retry_count == 0
         assert hold.last_retried_at is None and hold.last_retried_by is None
+
+    def test_a_hold_a_zero_capture_left_paid_owes_again_once_re_armed(
+        self, order, fake_stripe
+    ) -> None:
+        """Capture(0) marked the old attempt ``paid``; the new authorization owes its
+        amount, so a capture above it charges the difference."""
+        hold = CardHoldFactory(target=order, stripe_payment_intent_id="pi_old")
+        fake_stripe.intents["pi_old"] = {
+            "id": "pi_old",
+            "object": "payment_intent",
+            "status": "requires_capture",
+            "amount": 11_000,
+            "payment_method": "pm_visa",
+            "capture_before": None,
+            "amount_received": 0,
+        }
+        assert holds.capture(hold.pk, 0, charge=Mock()).status == holds.CaptureStatus.NOTHING_DUE
+        CardHold.objects.filter(pk=hold.pk).update(
+            paid_outside_at=timezone.now(), paid_outside_by=UserFactory(is_staff=True)
+        )
+        assert CardHold.objects.get().payment_status == CardHold.PaymentStatus.PAID
+
+        assert hold_again(order, uuid.uuid4()).status == PlacementStatus.PLACED
+
+        hold = CardHold.objects.get()
+        assert hold.payment_status == CardHold.PaymentStatus.UNPAID
+        assert hold.paid_outside_at is None and hold.paid_outside_by is None
+        charge = Mock()
+        result = holds.capture(hold.pk, 12_000, charge=charge)
+        assert result.status == holds.CaptureStatus.PAID
+        charge.assert_not_called()
+        assert fake_stripe.captures == [(hold.stripe_payment_intent_id, 11_000)]
+        (difference,) = [
+            params
+            for _args, params in fake_stripe.calls_to("PaymentIntent.create")
+            if params.get("metadata", {}).get("kind") == holds.DIFFERENCE_KIND
+        ]
+        assert difference["amount"] == 1_000
 
     def test_the_audit_list_grows_with_each_re_arm(self, order, fake_stripe) -> None:
         released_hold(order)

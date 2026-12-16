@@ -342,6 +342,25 @@ class TestCardHoldsInterface:
         )
         assert CardHold.get_graphql_object_type() is CardHoldObjectType
 
+    def test_the_interface_module_is_imported_only_when_a_schema_asks(self) -> None:
+        """``baseapp_core.graphql`` needs SimpleJWT (the ``auth`` extra), which a
+        project with card holds but no GraphQL may lack: registering imports nothing."""
+        import sys
+        from unittest.mock import MagicMock, patch
+
+        from baseapp_payments.apps import PackageConfig
+
+        module = "baseapp_payments.graphql.interfaces"
+        registry = MagicMock()
+        with patch.dict(sys.modules):
+            sys.modules.pop(module, None)
+            PackageConfig.register_graphql_shared_interfaces(None, registry)
+            assert module not in sys.modules
+
+        ((name, provider), _kwargs) = registry.register.call_args
+        assert name == "CardHoldsInterface"
+        assert provider() is CardHoldsInterface
+
 
 class TestMutationMixins:
     def test_input_and_payload_fields(self, holder) -> None:

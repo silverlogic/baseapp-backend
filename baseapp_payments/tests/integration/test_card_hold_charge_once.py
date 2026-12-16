@@ -576,6 +576,60 @@ class TestARefusedChargeGetsANewKey:
         charge.assert_not_called()
 
 
+class TestAChargeNotSettledYet:
+    """``charge`` returned a PaymentIntent that hasn't succeeded (``processing``).
+    Nothing is paid until it does, and it is read live, never charged again."""
+
+    def processing(self, order, fake_stripe) -> tuple[Any, Mock, str]:
+        hold = CardHoldFactory(
+            target=order, status=CardHold.Status.SAVED, stripe_payment_intent_id=None
+        )
+        charge = Mock(side_effect=project_charge(fake_stripe, amount=12_000))
+        fake_stripe.next_outcome = ["processing"]
+
+        result = capture(hold.pk, 12_000, charge=charge)
+
+        assert result.status == CaptureStatus.IN_PROGRESS
+        (payment_intent_id,) = fake_stripe.intents
+        hold = reload(hold)
+        assert hold.charged_at is None
+        assert hold.payment_status == CardHold.PaymentStatus.UNPAID
+        assert hold.charge_payment_intent_id == payment_intent_id
+        return hold, charge, payment_intent_id
+
+    def test_once_it_succeeds_it_is_recorded_without_charging_again(
+        self, order, fake_stripe
+    ) -> None:
+        hold, charge, payment_intent_id = self.processing(order, fake_stripe)
+        assert capture(hold.pk, 12_000, charge=charge).status == CaptureStatus.IN_PROGRESS
+        fake_stripe.set_status(payment_intent_id, "succeeded")
+        fake_stripe.intents[payment_intent_id]["amount_received"] = 12_000
+
+        assert capture(hold.pk, 12_000, charge=charge).status == CaptureStatus.CHARGED
+        assert capture(hold.pk, 12_000, charge=charge).status == CaptureStatus.CHARGED
+
+        assert charge.call_count == 1
+        assert len(fake_stripe.calls_to("PaymentIntent.retrieve")) == 2
+        hold = reload(hold)
+        assert hold.charged_at is not None
+        assert hold.payment_status == CardHold.PaymentStatus.PAID
+
+    def test_refused_later_the_next_call_charges_with_a_new_key(self, order, fake_stripe) -> None:
+        hold, charge, payment_intent_id = self.processing(order, fake_stripe)
+        fake_stripe.set_status(payment_intent_id, "requires_payment_method")
+
+        assert capture(hold.pk, 12_000, charge=charge).status == CaptureStatus.DECLINED
+        hold = reload(hold)
+        assert (hold.charge_key, hold.charge_payment_intent_id) == ("", None)
+        assert capture(hold.pk, 12_000, charge=charge).status == CaptureStatus.CHARGED
+
+        assert [call.kwargs["idempotency_key"] for call in charge.call_args_list] == [
+            charge_idempotency_key(hold.pk, 0),
+            charge_idempotency_key(hold.pk, 1),
+        ]
+        assert reload(hold).payment_status == CardHold.PaymentStatus.PAID
+
+
 class TestAfterARefusedCharge:
     """A refused charge settles the hold (released ``for_charge``, a new generation), so
     release() and the sweep no longer touch it: the next capture() re-checks the target

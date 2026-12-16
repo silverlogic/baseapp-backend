@@ -145,6 +145,50 @@ class TestPaymentMethodDeleteView:
         )
         responseEquals(response, status.HTTP_204_NO_CONTENT)
 
+    @pytest.mark.parametrize("held", [True, False], ids=["needed_by_a_hold", "free"])
+    @patch("baseapp_payments.views.StripeService.list_payment_methods")
+    @patch("baseapp_payments.views.StripeService.retrieve_customer")
+    @patch("baseapp_payments.views.StripeService.delete_payment_method")
+    def test_a_card_a_hold_still_needs_is_not_deleted(
+        self,
+        mock_delete_payment_method: MagicMock,
+        mock_retrieve_customer: MagicMock,
+        mock_list_payment_methods: MagicMock,
+        user_client: Client,
+        held: bool,
+    ) -> None:
+        """A scheduled hold would be left with no card to place or charge."""
+        from baseapp_payments.tests.card_hold_factories import (
+            CardHoldFactory,
+            HoldableOrderFactory,
+        )
+
+        mock_retrieve_customer.return_value = {"id": "cus_123"}
+        mock_delete_payment_method.return_value = {}
+        mock_list_payment_methods.return_value = stripe_list([{"id": "pm_123"}])
+        customer = CustomerFactory(entity=user_client.user.profile, remote_customer_id="cus_123")
+        CardHoldFactory(
+            target=HoldableOrderFactory(user=user_client.user),
+            status="scheduled",
+            stripe_payment_intent_id=None,
+            stripe_payment_method_id="pm_123" if held else "pm_other",
+        )
+
+        response = user_client.delete(
+            reverse(
+                self.viewname,
+                kwargs={"entity_id": customer.entity_id, "payment_method_id": "pm_123"},
+            )
+            + "?customer_id=cus_123",
+        )
+
+        if held:
+            responseEquals(response, status.HTTP_409_CONFLICT)
+            mock_delete_payment_method.assert_not_called()
+        else:
+            responseEquals(response, status.HTTP_204_NO_CONTENT)
+            mock_delete_payment_method.assert_called_once()
+
 
 class TestPaymentMethodFailures:
     viewname = "v1:customers-payment-methods"

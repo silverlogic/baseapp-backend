@@ -412,6 +412,22 @@ class TestStrays:
         assert hold.status == CardHold.Status.SCHEDULED and hold.placement_key == "k-out"
         assert fake_stripe.status_of(stray) == "canceled"
 
+    def test_a_row_saved_in_uppercase_still_owns_its_placements_answer(
+        self, holder, fake_stripe, deferral, django_capture_on_commit_callbacks
+    ) -> None:
+        """Stripe answers ``usd``; a row saved as ``USD`` is the same currency, so
+        the placement's authorization settles it instead of being cancelled as a stray."""
+        hold = due(holder, placement_key="k-out", placement_amount_cents=11_000, currency="USD")
+        payment_intent_id = self.stray(fake_stripe, hold)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            assert reconcile_payment_intent(hold.pk, payment_intent_id) == "settled"
+
+        hold = reload(hold)
+        assert hold.status == CardHold.Status.AUTHORIZED
+        assert hold.stripe_payment_intent_id == payment_intent_id
+        assert fake_stripe.status_of(payment_intent_id) == "requires_capture"
+
     def test_a_captured_stray_is_logged_and_dropped(
         self, holder, order, fake_stripe, caplog
     ) -> None:
@@ -614,13 +630,18 @@ class TestTheWebhook:
         assert deliver_event(client, event).status_code == 200
         assert Customer.objects.get(remote_customer_id="cus_signed").entity == holder.profile
 
-    def test_the_task_retries_stripes_transient_errors_then_gives_up(
+    def test_the_task_retries_stripes_transient_errors_then_queues_itself_again(
         self, fake_stripe, eager_retries, caplog
     ) -> None:
-        with patch.object(holds, "retrieve_payment_intent", side_effect=connection_error()):
+        with (
+            patch.object(holds, "retrieve_payment_intent", side_effect=connection_error()),
+            patch("baseapp_payments.tasks._reconcile_later") as again,
+        ):
             reconcile_card_hold.delay(1, payment_intent_id="pi_x")
 
-        assert "Gave up reconciling card hold 1" in caplog.text
+        assert "Still can't reconcile card hold 1" in caplog.text
+        # The webhook already answered 200: the work is queued again for later, not dropped.
+        again.assert_called_once_with(1, "pi_x")
 
     def test_the_task_is_a_no_op_without_stripe(self, no_stripe_key) -> None:
         with patch.object(holds, "reconcile_payment_intent") as reconcile:

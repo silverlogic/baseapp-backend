@@ -16,6 +16,7 @@ from rest_framework.response import Response
 from baseapp_core.rest_framework.decorators import action
 from baseapp_core.rest_framework.mixins import DestroyModelMixin
 
+from .models import card_holds_enabled
 from .permissions import (
     DRFCustomerPermissions,
     DRFPurchasePermissions,
@@ -402,6 +403,15 @@ class StripePaymentMethodViewset(viewsets.GenericViewSet):
             return Response({"error": "Payment service unavailable"}, status=503)
         if not owns_payment_method:
             return Response({"error": "Payment method not found"}, status=404)
+        if card_holds_enabled():
+            from .holds import payment_method_in_use
+
+            if payment_method_in_use(pk):
+                # A scheduled hold would be left with no card to place or charge.
+                return Response(
+                    {"error": "This card is needed for a booking's payment and can't be removed"},
+                    status=409,
+                )
         try:
             stripe_service.delete_payment_method(
                 pk, customer.remote_customer_id, _query_flag(request, "is_default")

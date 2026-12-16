@@ -474,8 +474,9 @@ What it does today:
   above a live hold captures the hold in full and charges the difference
   ([Above the hold](#above-the-hold)); every hold records a
   [payment status](#payment-status-and-signals) and [Stripe's fees](#fees).
-- **Card removal guard.** `card_in_use(user, payment_method_id)` /
-  `in_use_payment_method_ids(user)` tell your card-removal path which cards a hold still needs.
+- **Card removal guard.** The package's payment-method delete route refuses (409) a card a
+  hold still needs. For your own card-removal paths, `card_in_use(user, payment_method_id)` /
+  `in_use_payment_method_ids(user)` tell you which cards those are.
 - **No Stripe key, no Stripe calls.** Without `STRIPE_SECRET_KEY`, every task is a no-op and
   placing declines. A bad or revoked key (`AuthenticationError`, `PermissionError`) is never
   read as a decline: placing answers `in_progress`, a deferred hold stays `scheduled`, and both
