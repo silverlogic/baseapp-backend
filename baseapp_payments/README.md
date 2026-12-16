@@ -293,9 +293,12 @@ belongs to the subscription flow.
    route, as in the subscription checkout. 3D Secure is completed in this step and is not a
    failure.
 3. **The status changes only by webhook.** `invoice.paid` turns the purchase `paid` and
-   fires `purchase_paid`. `invoice.payment_failed` turns it `failed`, voids the invoice so
-   nothing can be charged on it later, and fires `purchase_failed`. Each signal fires once,
-   even when Stripe repeats the event. The screen reads the outcome from
+   fires `purchase_paid`, even after an earlier `invoice.payment_failed`: Stripe saying the
+   invoice is paid always wins. `invoice.payment_failed` first checks the invoice live: a
+   payment that succeeded, needs 3D Secure or is still settling leaves the purchase
+   `pending`. A real failure voids the invoice so nothing can be charged on it later, and
+   only once Stripe confirms the void does the purchase turn `failed` and fire
+   `purchase_failed`. The screen reads the outcome from
    **`GET v1/payments/stripe/purchases/{id}/`**.
 
 The stored amounts are the ones charged at checkout. A later price change does not rewrite
@@ -314,6 +317,13 @@ from baseapp_payments.signals import purchase_failed, purchase_paid
 def fulfil_order(sender, purchase, **kwargs):
     ...  # purchase.lines.all(), purchase.total, purchase.customer
 ```
+
+**Make receivers safe to run twice.** Each signal is sent inside the transaction that
+changes the status. If a receiver raises, the status change rolls back with it, the webhook
+answers 500, and Stripe's redelivery sends the signal again, to every receiver. So a
+receiver that already did its work must notice and skip it (for example, check whether the
+order is already fulfilled). Queue Celery tasks and send emails with
+`transaction.on_commit`, so they don't run for a rolled-back attempt.
 
 Subscribe the Stripe webhook endpoint to `invoice.paid` and `invoice.payment_failed` as
 well. Invoices that are not purchases, such as subscription invoices, are ignored.
@@ -351,7 +361,9 @@ Payment-method and invoice routes are nested under the customer, so the entity i
 `StripeWebhookViewset` verifies the Stripe signature against `STRIPE_WEBHOOK_SECRET` and dispatches to `StripeWebhookHandler`, which handles:
 
 - `customer.created` — create the local `Customer` (resolving the entity from `STRIPE_CUSTOMER_ENTITY_MODEL`).
-- `customer.deleted` — delete the local `Customer`.
+- `customer.deleted` — delete the local `Customer`. A customer with purchases keeps its row,
+  because purchases are payment history (`on_delete=PROTECT`); the event is still answered
+  200 so Stripe stops sending it.
 - `customer.subscription.created` — create the local `Subscription`.
 - `customer.subscription.deleted` — delete the local `Subscription`.
 - `payment_intent.amount_capturable_updated`, `payment_intent.canceled`,

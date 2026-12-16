@@ -11,6 +11,7 @@ from constance import config
 from django.apps import apps
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import ProtectedError
 from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
 
@@ -299,7 +300,18 @@ class StripeWebhookHandler:
     def customer_deleted(event: "stripe.Event") -> JsonResponse:
         customer_data = event["data"]["object"]
         try:
-            Customer.objects.filter(remote_customer_id=customer_data["id"]).delete()
+            try:
+                with transaction.atomic():
+                    Customer.objects.filter(remote_customer_id=customer_data["id"]).delete()
+            except ProtectedError:
+                # Purchases keep their customer (PROTECT): they are payment history. The
+                # row stays, and the event is answered 200, since redelivering it would
+                # fail the same way forever.
+                logger.warning(
+                    "Stripe customer %s was deleted; its local Customer is kept because it"
+                    " has payment history",
+                    customer_data["id"],
+                )
             return JsonResponse({"status": "success"}, status=200)
         except Exception as e:
             logger.exception(e)
@@ -364,6 +376,9 @@ class StripeWebhookHandler:
         handler = self.EVENT_HANDLERS.get(event_type)
 
         if handler:
+            # Handlers call Stripe, and a fresh worker's first Stripe work can be a webhook:
+            # without this its ``stripe.api_key`` is still None and every call fails.
+            configure_stripe()
             return handler(event)
         else:
             # if event is not handled, return 200 so stripe doesn't keep resending

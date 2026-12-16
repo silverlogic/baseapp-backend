@@ -249,6 +249,11 @@ def create_purchase(
         key = f"baseapp-purchase-{purchase.pk}-{uuid.uuid4().hex}"
         invoice = stripe.Invoice.create(**invoice_params, idempotency_key=f"{key}-invoice")
         invoice_id = stripe_id(invoice)
+        # Saved now, not after finalizing: an invoice with nothing to pay (a zero price, a
+        # full discount, account credit) is paid while it is finalized, and its
+        # ``invoice.paid`` must find this purchase.
+        purchase.remote_invoice_id = invoice_id
+        purchase.save(update_fields=["remote_invoice_id", "modified"])
         for index, line in enumerate(lines):
             stripe.InvoiceItem.create(
                 customer=customer.remote_customer_id,
@@ -274,10 +279,11 @@ def create_purchase(
         purchase.delete()
         raise PurchaseCreationError("Error creating the purchase in Stripe") from e
 
-    purchase.remote_invoice_id = invoice_id
+    stripe_total = stripe_field(invoice, "total")
     purchase.tax = invoice_tax(invoice)
-    purchase.total = stripe_field(invoice, "total") or subtotal
-    purchase.save(update_fields=["remote_invoice_id", "tax", "total", "modified"])
+    # A total of 0 is real (a full discount or credit), so only a missing one falls back.
+    purchase.total = subtotal if stripe_total is None else stripe_total
+    purchase.save(update_fields=["tax", "total", "modified"])
     return purchase, invoice_client_secret(invoice)
 
 
@@ -289,59 +295,94 @@ def _void_quietly(invoice_id: str) -> None:
         logger.exception("Failed to void Stripe invoice %s", invoice_id)
 
 
-def _invoice_payment_still_open(invoice_id: str) -> bool:
-    """Whether the invoice's payment is waiting on the customer rather than failed."""
-    try:
-        invoice = stripe.Invoice.retrieve(
-            invoice_id, expand=["payments.data.payment.payment_intent"]
-        )
-    except stripe.StripeError:
-        logger.exception("Failed to read Stripe invoice %s", invoice_id)
+def _invoice_failure_is_final(invoice_id: str) -> bool:
+    """Whether the invoice's payment really failed, read live from Stripe.
+
+    False when Stripe reports the invoice paid, or a payment that succeeded, is waiting on
+    the customer (3D Secure) or is still settling: a failure event can arrive late or out of
+    order, and ``invoice.paid`` then decides. A lookup error raises, so the webhook answers
+    500 and Stripe delivers the event again instead of the purchase being failed by an
+    outage.
+    """
+    invoice = stripe.Invoice.retrieve(invoice_id, expand=["payments.data.payment.payment_intent"])
+    if stripe_field(invoice, "status") == "paid":
         return False
     payments = stripe_field(stripe_field(invoice, "payments"), "data") or []
     for invoice_payment in payments:
         intent = stripe_field(stripe_field(invoice_payment, "payment"), "payment_intent")
-        if stripe_field(intent, "status") in PAYMENT_STILL_OPEN_STATUSES:
-            return True
-    return False
+        status = stripe_field(intent, "status")
+        if status == "succeeded" or status in PAYMENT_STILL_OPEN_STATUSES:
+            return False
+    return True
 
 
-def _transition(purchase_id: int, status: str, timestamp_field: str) -> bool:
-    """Move a pending purchase to ``status`` once. True only for the call that moved it."""
-    Purchase = get_purchase_model()
-    updated = Purchase.objects.filter(pk=purchase_id, status=PurchaseStatus.PENDING).update(
-        status=status, **{timestamp_field: timezone.now()}
+def _void_confirmed(invoice_id: str) -> None:
+    """Void the invoice, or raise if Stripe did not confirm it is void.
+
+    An invoice already void (a repeated event) counts as confirmed.
+    """
+    try:
+        stripe.Invoice.void_invoice(invoice_id)
+    except stripe.InvalidRequestError:
+        if stripe_field(stripe.Invoice.retrieve(invoice_id), "status") != "void":
+            raise
+
+
+def _locked_purchase(purchase_id: int, statuses: "tuple[str, ...]") -> "BasePurchase | None":
+    """The purchase, row-locked until the transaction ends, if it is in one of ``statuses``."""
+    return (
+        get_purchase_model()
+        .objects.select_for_update()
+        .filter(pk=purchase_id, status__in=statuses)
+        .first()
     )
-    return updated == 1
 
 
 def handle_invoice_paid(invoice: Any) -> None:
-    """``invoice.paid``: mark the purchase paid and fire ``purchase_paid`` once."""
+    """``invoice.paid``: mark the purchase paid and fire ``purchase_paid`` once.
+
+    The status change and the signal share one transaction: if a receiver raises, both roll
+    back, the webhook answers 500, and Stripe's redelivery runs them again. A purchase
+    recorded ``failed`` still turns ``paid``, because Stripe's word that it was paid wins
+    over an earlier failure event.
+    """
     purchase = _purchase_for_invoice(invoice)
     if purchase is None:
         return
-    if _transition(purchase.pk, PurchaseStatus.PAID, "paid_at"):
-        purchase.refresh_from_db()
-        transaction.on_commit(lambda: purchase_paid.send(sender=type(purchase), purchase=purchase))
+    with transaction.atomic():
+        purchase = _locked_purchase(purchase.pk, (PurchaseStatus.PENDING, PurchaseStatus.FAILED))
+        if purchase is None:
+            return
+        purchase.status = PurchaseStatus.PAID
+        purchase.paid_at = timezone.now()
+        purchase.save(update_fields=["status", "paid_at", "modified"])
+        purchase_paid.send(sender=type(purchase), purchase=purchase)
 
 
 def handle_invoice_payment_failed(invoice: Any) -> None:
-    """``invoice.payment_failed``: mark the purchase failed and fire ``purchase_failed`` once.
+    """``invoice.payment_failed``: void the invoice, mark the purchase failed and fire
+    ``purchase_failed`` once.
 
-    A payment that only needs 3D Secure is not a failure and is left pending. A real
-    failure voids the invoice, so nothing can be charged on it later.
+    A payment that only needs 3D Secure, is settling or already succeeded is not a failure
+    and is left pending. The purchase turns ``failed`` only after Stripe confirms the void,
+    so nothing can be charged on it later; a void Stripe refuses raises, everything rolls
+    back, and the redelivered event tries again. As with ``purchase_paid``, the signal runs
+    in the same transaction as the status change.
     """
     purchase = _purchase_for_invoice(invoice)
     if purchase is None or purchase.status != PurchaseStatus.PENDING:
         return
-    if _invoice_payment_still_open(purchase.remote_invoice_id):
+    if not _invoice_failure_is_final(purchase.remote_invoice_id):
         return
-    if _transition(purchase.pk, PurchaseStatus.FAILED, "failed_at"):
-        _void_quietly(purchase.remote_invoice_id)
-        purchase.refresh_from_db()
-        transaction.on_commit(
-            lambda: purchase_failed.send(sender=type(purchase), purchase=purchase)
-        )
+    with transaction.atomic():
+        purchase = _locked_purchase(purchase.pk, (PurchaseStatus.PENDING,))
+        if purchase is None:
+            return
+        _void_confirmed(purchase.remote_invoice_id)
+        purchase.status = PurchaseStatus.FAILED
+        purchase.failed_at = timezone.now()
+        purchase.save(update_fields=["status", "failed_at", "modified"])
+        purchase_failed.send(sender=type(purchase), purchase=purchase)
 
 
 def _purchase_for_invoice(invoice: Any) -> "BasePurchase | None":

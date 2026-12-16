@@ -29,13 +29,16 @@ payment_status_changed = Signal()
 # decline code, or its error code). Notify people and collect the rest from here.
 difference_charge_failed = Signal()
 
-# Sent once when Stripe confirms a one-time purchase's payment (``invoice.paid``).
-# Receivers get ``sender`` (the concrete Purchase model) and ``purchase``. Projects use it
-# to fulfil the order and notify people.
+# Sent when Stripe confirms a one-time purchase's payment (``invoice.paid``). Receivers
+# get ``sender`` (the concrete Purchase model) and ``purchase``. Projects use it to fulfil
+# the order and notify people. Sent inside the transaction that marks the purchase paid:
+# a receiver that raises rolls the status back and Stripe's redelivery sends it again, so
+# receivers must be safe to run twice.
 purchase_paid = Signal()
 
-# Sent once when a one-time purchase's payment fails (``invoice.payment_failed``); the
-# invoice is voided, so nothing is charged. Same arguments as ``purchase_paid``.
+# Sent when a one-time purchase's payment fails (``invoice.payment_failed``), after Stripe
+# confirms the invoice is voided, so nothing is charged. Same arguments and same
+# transaction rule as ``purchase_paid``.
 purchase_failed = Signal()
 
 

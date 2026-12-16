@@ -258,6 +258,38 @@ class TestCreatePurchase:
         stripe_mocks.void.assert_called_once_with("in_1")
         assert not Purchase.objects.exists()
 
+    def test_invoice_id_is_saved_before_finalizing(
+        self, user_client: Client, stripe_mocks: Any
+    ) -> None:
+        """An invoice paid at finalization sends ``invoice.paid`` before finalize returns;
+        the handler must already find the purchase by its invoice id."""
+        customer = CustomerFactory(entity=user_client.user.profile, remote_customer_id="cus_1")
+        seen: list = []
+
+        def _finalize(*args: Any, **kwargs: Any) -> Any:
+            seen.append(list(Purchase.objects.values_list("remote_invoice_id", flat=True)))
+            return _finalized(subtotal=1000)
+
+        stripe_mocks.finalize.side_effect = _finalize
+
+        response = _post(user_client, customer, [{"product_id": "prod_a", "quantity": 1}])
+
+        responseEquals(response, status.HTTP_201_CREATED)
+        assert seen == [["in_1"]]
+
+    def test_zero_total_is_kept(self, user_client: Client, stripe_mocks: Any) -> None:
+        """A full discount leaves the subtotal but a total of 0; 0 is what was charged."""
+        customer = CustomerFactory(entity=user_client.user.profile, remote_customer_id="cus_1")
+        stripe_mocks.finalize.return_value = stripe_object(
+            {"id": "in_1", "status": "paid", "subtotal": 1000, "total": 0}
+        )
+
+        response = _post(user_client, customer, [{"product_id": "prod_a", "quantity": 1}])
+
+        responseEquals(response, status.HTTP_201_CREATED)
+        assert response.json()["total"] == 0
+        assert Purchase.objects.get().total == 0
+
     def test_automatic_tax_is_requested_and_stored(
         self, user_client: Client, stripe_mocks: Any, settings: Any
     ) -> None:
@@ -394,3 +426,129 @@ class TestPurchaseWebhooks:
         assert response.status_code == 200
         purchase.refresh_from_db()
         assert purchase.status == PurchaseStatus.PENDING
+
+    @patch("baseapp_payments.purchases.stripe.Invoice.void_invoice")
+    @patch("baseapp_payments.purchases.stripe.Invoice.retrieve")
+    @pytest.mark.parametrize(
+        "invoice",
+        [
+            # A late or repeated failure event after the customer paid.
+            {"payments": {"data": [{"payment": {"payment_intent": {"status": "succeeded"}}}]}},
+            {"status": "paid", "payments": {"data": []}},
+            {"payments": {"data": [{"payment": {"payment_intent": {"status": "processing"}}}]}},
+        ],
+    )
+    def test_failure_event_for_a_paid_or_settling_invoice_is_not_a_failure(
+        self, retrieve: MagicMock, void: MagicMock, invoice: dict, purchase: Any
+    ) -> None:
+        retrieve.return_value = stripe_object({"id": "in_1", **invoice})
+
+        assert _deliver(_event("invoice.payment_failed", {"id": "in_1"})).status_code == 200
+
+        purchase.refresh_from_db()
+        assert purchase.status == PurchaseStatus.PENDING
+        void.assert_not_called()
+
+    def test_paid_after_a_failure_still_marks_paid(self, purchase: Any) -> None:
+        """Stripe saying the invoice is paid wins over an earlier failure event."""
+        Purchase.objects.filter(pk=purchase.pk).update(status=PurchaseStatus.FAILED)
+        received: list = []
+        handler = lambda sender, purchase, **kwargs: received.append(purchase.pk)  # noqa: E731
+        purchase_paid.connect(handler)
+        try:
+            assert _deliver(_event("invoice.paid", {"id": "in_1"})).status_code == 200
+        finally:
+            purchase_paid.disconnect(handler)
+
+        purchase.refresh_from_db()
+        assert purchase.status == PurchaseStatus.PAID and purchase.paid_at is not None
+        assert received == [purchase.pk]
+
+    @patch("baseapp_payments.purchases.stripe.Invoice.void_invoice")
+    @patch("baseapp_payments.purchases.stripe.Invoice.retrieve")
+    def test_stripe_outage_is_retried_not_a_failure(
+        self, retrieve: MagicMock, void: MagicMock, purchase: Any
+    ) -> None:
+        """A 500 makes Stripe deliver the event again; the purchase is not failed by it."""
+        retrieve.side_effect = stripe.APIConnectionError("down")
+
+        assert _deliver(_event("invoice.payment_failed", {"id": "in_1"})).status_code == 500
+
+        purchase.refresh_from_db()
+        assert purchase.status == PurchaseStatus.PENDING
+        void.assert_not_called()
+
+    @patch("baseapp_payments.purchases.stripe.Invoice.void_invoice")
+    @patch("baseapp_payments.purchases.stripe.Invoice.retrieve")
+    def test_failure_waits_until_the_void_is_confirmed(
+        self, retrieve: MagicMock, void: MagicMock, purchase: Any
+    ) -> None:
+        """An invoice Stripe did not void can still be paid: no ``failed`` and no signal
+        until a redelivered event voids it."""
+        declined = stripe_object(
+            {
+                "id": "in_1",
+                "status": "open",
+                "payments": {
+                    "data": [{"payment": {"payment_intent": {"status": "requires_payment_method"}}}]
+                },
+            }
+        )
+        retrieve.return_value = declined
+        void.side_effect = stripe.APIConnectionError("down")
+        received: list = []
+        handler = lambda sender, purchase, **kwargs: received.append(purchase.pk)  # noqa: E731
+        purchase_failed.connect(handler)
+        try:
+            assert _deliver(_event("invoice.payment_failed", {"id": "in_1"})).status_code == 500
+            purchase.refresh_from_db()
+            assert purchase.status == PurchaseStatus.PENDING
+            assert received == []
+
+            void.side_effect = None
+            assert _deliver(_event("invoice.payment_failed", {"id": "in_1"})).status_code == 200
+        finally:
+            purchase_failed.disconnect(handler)
+
+        purchase.refresh_from_db()
+        assert purchase.status == PurchaseStatus.FAILED
+        assert received == [purchase.pk]
+
+    @patch("baseapp_payments.purchases.stripe.Invoice.void_invoice")
+    @patch("baseapp_payments.purchases.stripe.Invoice.retrieve")
+    def test_an_already_void_invoice_counts_as_voided(
+        self, retrieve: MagicMock, void: MagicMock, purchase: Any
+    ) -> None:
+        retrieve.side_effect = [
+            stripe_object({"id": "in_1", "status": "open", "payments": {"data": []}}),
+            stripe_object({"id": "in_1", "status": "void"}),
+        ]
+        void.side_effect = stripe.InvalidRequestError("already void", "invoice")
+
+        assert _deliver(_event("invoice.payment_failed", {"id": "in_1"})).status_code == 200
+
+        purchase.refresh_from_db()
+        assert purchase.status == PurchaseStatus.FAILED
+
+    def test_receiver_error_rolls_back_so_redelivery_runs_it_again(self, purchase: Any) -> None:
+        """A receiver that crashed before fulfilling gets another chance on redelivery."""
+        calls: list = []
+
+        def flaky(sender: Any, purchase: Any, **kwargs: Any) -> None:
+            calls.append(purchase.pk)
+            if len(calls) == 1:
+                raise RuntimeError("fulfilment down")
+
+        purchase_paid.connect(flaky)
+        try:
+            assert _deliver(_event("invoice.paid", {"id": "in_1"})).status_code == 500
+            purchase.refresh_from_db()
+            assert purchase.status == PurchaseStatus.PENDING
+
+            assert _deliver(_event("invoice.paid", {"id": "in_1"})).status_code == 200
+        finally:
+            purchase_paid.disconnect(flaky)
+
+        purchase.refresh_from_db()
+        assert purchase.status == PurchaseStatus.PAID
+        assert calls == [purchase.pk, purchase.pk]
