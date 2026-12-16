@@ -1,7 +1,10 @@
-from collections.abc import Iterable
+import importlib
+import pkgutil
+from collections.abc import Iterable, Iterator
+from contextlib import ExitStack, contextmanager
 from functools import cache
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import DEFAULT, Mock, patch
 
 import stripe
 
@@ -56,3 +59,28 @@ def grant_card_hold_perm(user: Any, codename: str = "change_cardhold") -> Any:
         )
     )
     return type(user).objects.get(pk=user.pk)
+
+
+@contextmanager
+def patch_holds(name: str, new: Any = DEFAULT, **kwargs: Any) -> Iterator[Any]:
+    """Patch ``name`` everywhere the ``baseapp_payments.holds`` package looks it up.
+
+    The holds code is split across modules that import each other's functions, so patching
+    only the package root would miss the module that actually calls ``name``. This patches
+    the package and every holds module that binds ``name`` with one shared replacement,
+    which is yielded like ``patch()`` yields its mock.
+    """
+    from baseapp_payments import holds
+
+    modules = [holds] + [
+        importlib.import_module(f"{holds.__name__}.{info.name}")
+        for info in pkgutil.iter_modules(holds.__path__)
+    ]
+    bound = [module for module in modules if name in vars(module)]
+    if not bound:
+        raise AttributeError(f"no baseapp_payments.holds module binds {name!r}")
+    with ExitStack() as stack:
+        first = stack.enter_context(patch.object(bound[0], name, new, **kwargs))
+        for module in bound[1:]:
+            stack.enter_context(patch.object(module, name, first))
+        yield first

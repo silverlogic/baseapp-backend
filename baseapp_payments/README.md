@@ -418,7 +418,7 @@ Both swapped models (and, when enabled, the card hold) are registered in the Dja
 A card hold authorizes a customer's card for something you will charge later (an order, a
 booking, a reservation: the hold's *target*), then either captures the final amount from it
 or releases it. It is part of `baseapp_payments` itself: the model in `models.py`, the
-placing/release/capture services in `holds.py`, the target hooks in `hold_targets.py`, the
+placing/release/capture services in the `holds/` package, the target hooks in `hold_targets.py`, the
 Stripe helpers in `utils.py`, tasks, signals, admin and permissions in their usual modules,
 and the GraphQL types in `graphql/`.
 

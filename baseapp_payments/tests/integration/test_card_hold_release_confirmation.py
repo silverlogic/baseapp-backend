@@ -13,6 +13,7 @@ from kombu.exceptions import OperationalError
 
 from baseapp_payments.holds import abandon_hold, release
 from baseapp_payments.tasks import release_card_hold, sweep_card_holds
+from baseapp_payments.tests.helpers import patch_holds
 from testproject.testapp.models import HoldableOrder
 
 from ..card_hold_factories import CardHoldFactory
@@ -276,7 +277,7 @@ class TestInFlightStamp:
         hold = released_unconfirmed(fake_stripe, holder)
 
         with (
-            patch("baseapp_payments.holds.release", side_effect=RuntimeError("boom")),
+            patch_holds("release", side_effect=RuntimeError("boom")),
             pytest.raises(RuntimeError),
         ):
             release_card_hold.delay(hold.pk, claimed=True)

@@ -4,7 +4,7 @@ charge is never re-run once Stripe may have forgotten its key (M5)."""
 import datetime
 import uuid
 from typing import Any
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import pytest
 import stripe
@@ -22,6 +22,7 @@ from baseapp_payments.holds import (
     release_for_charge,
 )
 from baseapp_payments.tasks import sweep_card_holds
+from baseapp_payments.tests.helpers import patch_holds
 from testproject.testapp.models import HoldableOrder
 
 from ..card_hold_factories import CardHoldFactory, HoldableOrderFactory
@@ -167,7 +168,7 @@ class TestRetriesNeverUndoARefusal:
             return cancel(payment_intent_id, card_hold_id)
 
         charge = Mock()
-        with patch.object(holds, "_cancel_payment_intent", side_effect=released_meanwhile):
+        with patch_holds("_cancel_payment_intent", side_effect=released_meanwhile):
             result = capture(hold.pk, 20_000, charge=charge)
 
         assert result.status == CaptureStatus.NOT_CAPTURED
@@ -203,7 +204,7 @@ class TestReleaseForChargeTakesTheClaim:
             seen.append(capture(card_hold_id, 10_000, charge=Mock()).status)
             return (holds._Cancel.CANCELED, None)
 
-        with patch.object(holds, "_cancel_payment_intent", side_effect=cancel_and_capture):
+        with patch_holds("_cancel_payment_intent", side_effect=cancel_and_capture):
             assert release_for_charge(hold.pk) is True
 
         assert seen == [CaptureStatus.IN_PROGRESS]
@@ -381,7 +382,7 @@ class TestChargeKeyLifetime:
             pending.append(record(**kwargs))
             return pending[-1]
 
-        with patch.object(holds, "record_pending_hold", side_effect=recording):
+        with patch_holds("record_pending_hold", side_effect=recording):
             result = authorize_on_session(
                 user=order.user,
                 attempt_id=uuid.uuid4(),
@@ -408,7 +409,7 @@ class TestTheChargeClaimIsConditional:
         fake_stripe.lapse(hold.stripe_payment_intent_id, canceled=False)
         charge = Mock()
 
-        with patch.object(holds, "mark_released", return_value=False):
+        with patch_holds("mark_released", return_value=False):
             result = capture(hold.pk, 10_000, charge=charge)
 
         assert result.status == CaptureStatus.NOT_CAPTURED

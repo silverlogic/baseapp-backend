@@ -5,7 +5,6 @@ import datetime
 import threading
 import uuid
 from typing import Any
-from unittest.mock import patch
 
 import pytest
 import swapper
@@ -23,6 +22,7 @@ from baseapp_payments.holds import (
     complete_on_session,
 )
 from baseapp_payments.tasks import sweep_card_holds
+from baseapp_payments.tests.helpers import patch_holds
 from testproject.testapp.models import HoldableOrder
 
 from ..card_hold_factories import CardHoldFactory, HoldableOrderFactory
@@ -158,7 +158,7 @@ def test_the_pending_row_is_committed_before_linking(fake_stripe) -> None:
         seen.append(connection.in_atomic_block)
         return original(**kwargs)
 
-    with patch.object(holds, "record_pending_hold", side_effect=spy):
+    with patch_holds("record_pending_hold", side_effect=spy):
         assert first_pass(user, uuid.uuid4()).status == PlacementStatus.PLACED
 
     assert seen == [False]

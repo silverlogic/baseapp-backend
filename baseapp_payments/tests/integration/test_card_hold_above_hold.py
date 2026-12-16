@@ -24,6 +24,7 @@ from baseapp_payments.holds import (
 )
 from baseapp_payments.notifications import CARD_HOLD_PARTIALLY_PAID_VERB
 from baseapp_payments.signals import difference_charge_failed, payment_status_changed
+from baseapp_payments.tests.helpers import patch_holds
 from testproject.testapp.card_holds import HoldableOrderHoldTarget
 from testproject.testapp.models import HoldableOrder
 
@@ -97,7 +98,7 @@ def signals() -> Generator[dict[str, list], None, None]:
     payment_status_changed.connect(on_status, weak=False)
     difference_charge_failed.connect(on_failed, weak=False)
     try:
-        with patch("baseapp_payments.holds.send_on_commit", side_effect=send_now):
+        with patch_holds("send_on_commit", side_effect=send_now):
             yield heard
     finally:
         payment_status_changed.disconnect(on_status)
@@ -279,8 +280,8 @@ class TestStaffNotifiedOfADeclinedDifference:
         fake_stripe.next_outcome.append("card_declined")
 
         with (
-            patch(
-                "baseapp_payments.holds._registered_adapter",
+            patch_holds(
+                "_registered_adapter",
                 return_value=ProtocolOnlyAdapter(),
             ),
             django_capture_on_commit_callbacks(execute=True),
@@ -494,7 +495,7 @@ class TestRetries:
     ) -> None:
         """The process died between recording the capture and claiming the difference."""
         hold = live_hold(fake_stripe, target=order)
-        with patch("baseapp_payments.holds._claim_difference", side_effect=RuntimeError("died")):
+        with patch_holds("_claim_difference", side_effect=RuntimeError("died")):
             with pytest.raises(RuntimeError):
                 capture(hold.pk, 12_000, charge=Mock())
         assert reloaded(hold).status == CardHold.Status.CAPTURED
@@ -513,8 +514,8 @@ class TestRetries:
         """The hold's capture reached Stripe; its answer didn't. The webhook records it
         captured, but not paid: a difference is planned. The retry charges it."""
         hold = live_hold(fake_stripe, target=order)
-        with patch("baseapp_payments.holds.mark_captured"):
-            with patch("baseapp_payments.holds._settle_difference", side_effect=RuntimeError):
+        with patch_holds("mark_captured"):
+            with patch_holds("_settle_difference", side_effect=RuntimeError):
                 with pytest.raises(RuntimeError):
                     capture(hold.pk, 12_000, charge=Mock())
         assert reconcile_payment_intent(hold.pk, hold.stripe_payment_intent_id) == "captured"
@@ -679,7 +680,7 @@ class TestRetries:
 
     def test_a_concurrent_claim_answers_in_progress(self, order, fake_stripe) -> None:
         hold = live_hold(fake_stripe, target=order)
-        with patch("baseapp_payments.holds._claim_difference", return_value=False):
+        with patch_holds("_claim_difference", return_value=False):
             result = capture(hold.pk, 12_000, charge=Mock())
 
         assert result.status == CaptureStatus.IN_PROGRESS
@@ -854,7 +855,7 @@ class TestFees:
     def test_without_stripe_the_fee_task_does_nothing(self, order, no_stripe_key) -> None:
         from baseapp_payments.tasks import record_card_hold_fees
 
-        with patch("baseapp_payments.holds.record_fees") as record:
+        with patch_holds("record_fees") as record:
             record_card_hold_fees(1)
 
         record.assert_not_called()
@@ -1029,12 +1030,11 @@ class TestEdges:
             difference_key=difference_idempotency_key(hold.pk),
             difference_claimed_at=timezone.now() - CHARGE_KEY_TTL - datetime.timedelta(hours=1),
         )
-        target = "baseapp_payments.holds._claim_difference"
         with (
-            patch(target, return_value=False)
+            patch_holds("_claim_difference", return_value=False)
             if step == "claim"
-            else patch(
-                "baseapp_payments.holds.find_difference_payment_intents",
+            else patch_holds(
+                "find_difference_payment_intents",
                 side_effect=lambda h: (
                     CardHold.objects.filter(pk=h.pk).update(difference_key="") and []
                 ),
@@ -1271,7 +1271,7 @@ class TestDifferenceNeverRetried:
 
     def abandoned(self, order: Any, fake_stripe: FakeStripe, **after: Any) -> Any:
         hold = live_hold(fake_stripe, target=order)
-        with patch("baseapp_payments.holds._claim_difference", side_effect=RuntimeError("died")):
+        with patch_holds("_claim_difference", side_effect=RuntimeError("died")):
             with pytest.raises(RuntimeError):
                 capture(hold.pk, 12_000, charge=Mock())
         CardHold.objects.filter(pk=hold.pk).update(
@@ -1327,7 +1327,7 @@ class TestDifferenceNeverRetried:
         assert caplog.text.count("Decide by hand") == 1
 
         # Marked, it is never queued again, and logged once.
-        with patch("baseapp_payments.holds.charge_due_difference") as charge_due:
+        with patch_holds("charge_due_difference") as charge_due:
             sweep_card_holds()
         charge_due.assert_not_called()
         from baseapp_payments.holds import charge_due_difference
@@ -1400,7 +1400,7 @@ class TestDifferenceNeverRetried:
         }
         self.abandoned(order, fake_stripe, **after)
 
-        with patch("baseapp_payments.holds.charge_due_difference") as charge_due:
+        with patch_holds("charge_due_difference") as charge_due:
             sweep_card_holds()
 
         charge_due.assert_not_called()
@@ -1434,7 +1434,7 @@ class TestDifferenceNeverRetried:
     def test_without_stripe_the_task_does_nothing(self, no_stripe_key) -> None:
         from baseapp_payments.tasks import charge_card_hold_difference
 
-        with patch("baseapp_payments.holds.charge_due_difference") as charge_due:
+        with patch_holds("charge_due_difference") as charge_due:
             charge_card_hold_difference(1)
 
         charge_due.assert_not_called()
@@ -1721,7 +1721,7 @@ class TestCapturedWithoutAnAmount:
 
         self.recorded_blind(order, fake_stripe, 12_000)
 
-        with patch("baseapp_payments.holds.record_captured_amount") as fill:
+        with patch_holds("record_captured_amount") as fill:
             sweep_card_holds()
 
         fill.assert_not_called()
@@ -1809,7 +1809,7 @@ class TestCapturedWithoutAnAmount:
     def test_without_stripe_the_task_does_nothing(self, no_stripe_key) -> None:
         from baseapp_payments.tasks import record_card_hold_capture
 
-        with patch("baseapp_payments.holds.record_captured_amount") as fill:
+        with patch_holds("record_captured_amount") as fill:
             record_card_hold_capture(1)
 
         fill.assert_not_called()
@@ -1838,7 +1838,7 @@ class TestTargetCheckAndClaimTogether:
             target.refresh_from_db()
             return real(adapter, target)
 
-        with patch.object(holds, "_why_not_holdable", side_effect=cancelled_meanwhile):
+        with patch_holds("_why_not_holdable", side_effect=cancelled_meanwhile):
             result = capture(hold.pk, 12_000, charge=Mock())
 
         assert result.status == CaptureStatus.PARTIALLY_PAID
@@ -1859,7 +1859,7 @@ class TestTargetCheckAndClaimTogether:
             depths.append(len(connection.savepoint_ids))
             return real(claimed)
 
-        with patch.object(holds, "_claim_difference", side_effect=claim):
+        with patch_holds("_claim_difference", side_effect=claim):
             assert capture(hold.pk, 12_000, charge=Mock()).status == CaptureStatus.PAID
 
         assert depths == [outside + 1]
@@ -1869,7 +1869,7 @@ class TestTargetCheckAndClaimTogether:
         from baseapp_payments.tasks import sweep_card_holds
 
         hold = live_hold(fake_stripe, target=order)
-        with patch("baseapp_payments.holds._claim_difference", side_effect=RuntimeError("died")):
+        with patch_holds("_claim_difference", side_effect=RuntimeError("died")):
             with pytest.raises(RuntimeError):
                 capture(hold.pk, 12_000, charge=Mock())
         age_capture(hold)
@@ -1880,7 +1880,7 @@ class TestTargetCheckAndClaimTogether:
             target.refresh_from_db()
             return real(adapter, target)
 
-        with patch.object(holds, "_why_not_holdable", side_effect=cancelled_meanwhile):
+        with patch_holds("_why_not_holdable", side_effect=cancelled_meanwhile):
             sweep_card_holds()
 
         assert differences(fake_stripe) == []

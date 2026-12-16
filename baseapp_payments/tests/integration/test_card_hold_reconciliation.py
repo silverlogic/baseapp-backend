@@ -20,7 +20,7 @@ from constance.test import override_config
 from django.test import override_settings
 from django.utils import timezone
 
-from baseapp_payments import holds, tasks
+from baseapp_payments import holds, tasks, utils
 from baseapp_payments.holds import (
     PLACEMENT_KEY_TTL,
     PlacementStatus,
@@ -31,6 +31,7 @@ from baseapp_payments.holds import (
     reconcile_stale_send,
 )
 from baseapp_payments.tasks import reconcile_card_hold, sweep_card_holds
+from baseapp_payments.tests.helpers import patch_holds
 from baseapp_payments.utils import StripeWebhookHandler
 from testproject.testapp.card_holds import HoldableOrderHoldTarget
 from testproject.testapp.models import HoldableOrder
@@ -213,12 +214,12 @@ class TestWebhookOrder:
                 client,
                 fake_stripe,
                 AUTHORIZED,
-                holds.stripe_id(payment_intent),
+                utils.stripe_id(payment_intent),
                 django_capture_on_commit_callbacks,
             )
             return payment_intent, error
 
-        with patch.object(holds, "_create_off_session", side_effect=webhook_first):
+        with patch_holds("_create_off_session", side_effect=webhook_first):
             result = place_scheduled(hold.pk)
 
         # The webhook recorded it; the placement's own answer finds nothing left to do.
@@ -246,7 +247,7 @@ class TestWebhookOrder:
             assert CardHold.objects.get().stripe_payment_intent_id == payment_intent.id
             return payment_intent
 
-        with patch.object(holds, "create_hold_payment_intent", side_effect=webhook_first):
+        with patch_holds("create_hold_payment_intent", side_effect=webhook_first):
             result = first_pass(holder, order, uuid.uuid4())
 
         assert result.status == PlacementStatus.PLACED
@@ -361,12 +362,12 @@ class TestStrays:
     ) -> None:
         hold = CardHoldFactory(target=order)
         stray = self.stray(fake_stripe, hold)
-        with patch.object(holds, "release_on_commit"):  # the broker lost the task
+        with patch_holds("release_on_commit"):  # the broker lost the task
             deliver(client, fake_stripe, AUTHORIZED, stray, django_capture_on_commit_callbacks)
         assert reload(hold).stray_payment_intent_ids == [stray]
         assert fake_stripe.status_of(stray) == "requires_capture"
         # A repeat of the event doesn't queue it twice: the sweep owns it now.
-        with patch.object(holds, "release_on_commit") as queued:
+        with patch_holds("release_on_commit") as queued:
             deliver(client, fake_stripe, AUTHORIZED, stray, django_capture_on_commit_callbacks)
         queued.assert_not_called()
 
@@ -553,7 +554,7 @@ class TestOtherEvents:
         hold = CardHoldFactory(target=order)
         stray = TestStrays().stray(fake_stripe, hold)
 
-        with patch.object(holds, "target_for_content_type_id", return_value=None):
+        with patch_holds("target_for_content_type_id", return_value=None):
             assert reconcile_payment_intent(hold.pk, stray) == "ignored"
 
     def test_a_row_that_moves_under_the_lock_is_looked_up_again(
@@ -562,7 +563,7 @@ class TestOtherEvents:
         hold = CardHoldFactory(target=order)
         stray = TestStrays().stray(fake_stripe, hold)
 
-        with patch.object(holds, "_lock_target_and_hold", return_value=(order, None)):
+        with patch_holds("_lock_target_and_hold", return_value=(order, None)):
             assert reconcile_payment_intent(hold.pk, stray) == "ignored"
 
 
@@ -634,7 +635,7 @@ class TestTheWebhook:
         self, fake_stripe, eager_retries, caplog
     ) -> None:
         with (
-            patch.object(holds, "retrieve_payment_intent", side_effect=connection_error()),
+            patch_holds("retrieve_payment_intent", side_effect=connection_error()),
             patch("baseapp_payments.tasks._reconcile_later") as again,
         ):
             reconcile_card_hold.delay(1, payment_intent_id="pi_x")
@@ -644,7 +645,7 @@ class TestTheWebhook:
         again.assert_called_once_with(1, "pi_x")
 
     def test_the_task_is_a_no_op_without_stripe(self, no_stripe_key) -> None:
-        with patch.object(holds, "reconcile_payment_intent") as reconcile:
+        with patch_holds("reconcile_payment_intent") as reconcile:
             reconcile_card_hold.delay(1, payment_intent_id="pi_x")
         reconcile.assert_not_called()
 
@@ -694,7 +695,7 @@ class TestLookup:
 
     def test_listing_needs_a_customer(self, holder) -> None:
         hold = CardHoldFactory(stripe_customer_id="")
-        with patch.object(holds.utils, "get_stripe") as get_stripe:
+        with patch.object(utils, "get_stripe") as get_stripe:
             get_stripe.return_value.PaymentIntent.search.side_effect = stripe.PermissionError("no")
             assert find_hold_payment_intents(hold) == []
             get_stripe.return_value.PaymentIntent.list.assert_not_called()
@@ -759,7 +760,7 @@ class TestLookup:
             calls.append(args)
             return real(*args, **kwargs) if len(calls) == 1 else (None, None)
 
-        with patch.object(holds, "_lock_target_and_hold", side_effect=moved_on_reconcile):
+        with patch_holds("_lock_target_and_hold", side_effect=moved_on_reconcile):
             assert place_scheduled(hold.pk).status == PlacementStatus.IN_PROGRESS
 
     def test_a_key_with_no_recorded_first_send_is_counted_from_its_next_claim(
@@ -851,7 +852,7 @@ class TestOnSessionStaleRow:
             holds._close_send(found_for.pk)
             return []
 
-        with patch.object(holds, "_lookup", side_effect=close_meanwhile):
+        with patch_holds("_lookup", side_effect=close_meanwhile):
             assert reconcile_stale_send(hold.pk) is False
 
     def test_the_sweep_queues_it_once_its_key_is_stale(self, holder, fake_stripe) -> None:
@@ -936,7 +937,7 @@ class TestTheAttemptsRow:
         assert creates(fake_stripe) == []
 
     def test_a_replayed_create_is_re_read(self, holder, fake_stripe) -> None:
-        with patch.object(holds, "is_idempotent_replay", return_value=True):
+        with patch_holds("is_idempotent_replay", return_value=True):
             result = first_pass(holder, new_order(holder), uuid.uuid4())
 
         assert result.status == PlacementStatus.PLACED
@@ -998,7 +999,7 @@ class TestAnOvertakenPlacementsOwnPaymentIntent:
             )
             return payment_intent, error
 
-        return patch.object(holds, "_create_off_session", side_effect=create_then_overtaken)
+        return patch_holds("_create_off_session", side_effect=create_then_overtaken)
 
     def test_it_is_tracked_and_cancelled_after_the_commit(
         self, holder, fake_stripe, deferral, django_capture_on_commit_callbacks
@@ -1025,7 +1026,7 @@ class TestAnOvertakenPlacementsOwnPaymentIntent:
 
         with (
             self.overtake(fake_stripe, "pi_from_the_webhook"),
-            patch.object(holds, "release_on_commit"),
+            patch_holds("release_on_commit"),
         ):
             place_scheduled(hold.pk)
 

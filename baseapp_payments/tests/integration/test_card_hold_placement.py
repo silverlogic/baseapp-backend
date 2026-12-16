@@ -16,7 +16,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from baseapp_core.models import DocumentId
-from baseapp_payments import holds
+from baseapp_payments import holds, utils
 from baseapp_payments.holds import (
     HoldRefused,
     PlacementResult,
@@ -27,6 +27,7 @@ from baseapp_payments.holds import (
     find_placed,
 )
 from baseapp_payments.signals import card_hold_authorized, card_hold_released
+from baseapp_payments.tests.helpers import patch_holds
 from testproject.testapp.card_holds import HoldableOrderHoldTarget
 from testproject.testapp.models import HoldableOrder
 
@@ -449,7 +450,7 @@ class TestIdempotency:
         self, holder, attempt_id, fake_stripe, django_capture_on_commit_callbacks
     ) -> None:
         with (
-            patch.object(holds, "record_pending_hold", side_effect=RuntimeError("db down")),
+            patch_holds("record_pending_hold", side_effect=RuntimeError("db down")),
             django_capture_on_commit_callbacks(execute=True),
             pytest.raises(RuntimeError),
         ):
@@ -558,7 +559,7 @@ class TestSecondPass:
         fake_stripe.set_status(payment_intent_id, "requires_capture")
 
         with (
-            patch.object(holds, "record_pending_hold", side_effect=RuntimeError("db down")),
+            patch_holds("record_pending_hold", side_effect=RuntimeError("db down")),
             django_capture_on_commit_callbacks(execute=True),
             pytest.raises(RuntimeError),
         ):
@@ -692,14 +693,14 @@ class TestUnderTheLock:
         one-to-one answers, as a refusal."""
         payment_intent_id = self.authorized(holder, attempt_id, fake_stripe)
         order = HoldableOrderFactory(user=holder)
-        expiry = holds.hold_expiry
+        expiry = utils.hold_expiry
 
         def linked_meanwhile(payment_intent: Any) -> Any:
             CardHoldFactory(target=order)
             return expiry(payment_intent)
 
         with (
-            patch.object(holds, "hold_expiry", side_effect=linked_meanwhile),
+            patch_holds("hold_expiry", side_effect=linked_meanwhile),
             django_capture_on_commit_callbacks(execute=True),
         ):
             result = self.complete(holder, attempt_id, payment_intent_id, lambda hold: order)

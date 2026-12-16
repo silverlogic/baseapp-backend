@@ -21,6 +21,7 @@ from baseapp_payments.holds import (
     find_attempt,
     find_placed,
 )
+from baseapp_payments.tests.helpers import patch_holds
 from testproject.testapp.card_holds import HoldableOrderHoldTarget
 from testproject.testapp.models import HoldableOrder
 
@@ -126,7 +127,7 @@ class TestHoldableTargets:
             return allowed
 
         with (
-            patch.object(holds, "_may_hold", side_effect=cancel_meanwhile),
+            patch_holds("_may_hold", side_effect=cancel_meanwhile),
             django_capture_on_commit_callbacks(execute=True),
         ):
             result = hold_existing(order)

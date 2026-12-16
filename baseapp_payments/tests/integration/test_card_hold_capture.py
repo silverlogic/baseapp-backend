@@ -3,7 +3,7 @@
 import datetime
 import uuid
 from typing import Any
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import pytest
 import stripe
@@ -22,6 +22,7 @@ from baseapp_payments.holds import (
     mark_captured,
     release_for_charge,
 )
+from baseapp_payments.tests.helpers import patch_holds
 from testproject.testapp.models import HoldableOrder
 
 from ..card_hold_factories import CardHoldFactory, HoldableOrderFactory
@@ -116,7 +117,7 @@ class TestCapture:
         """The first capture reached Stripe but its answer was lost before the row was
         written: the retry, with the same key, gets Stripe's replay."""
         hold = live_hold(fake_stripe, target=order)
-        with patch("baseapp_payments.holds.mark_captured"):
+        with patch_holds("mark_captured"):
             capture(hold.pk, 10_500, charge=Mock(), idempotency_key="k1")
         assert status_of(hold) == CardHold.Status.AUTHORIZED
         charge = Mock()
@@ -347,7 +348,7 @@ class TestCapture:
         self, order, fake_stripe
     ) -> None:
         hold = live_hold(fake_stripe, target=order)
-        with patch("baseapp_payments.holds.mark_captured"):
+        with patch_holds("mark_captured"):
             capture(hold.pk, 10_500, charge=Mock(), idempotency_key="k1")
 
         result = capture(hold.pk, 9_000, charge=Mock(), idempotency_key="k1")
@@ -736,8 +737,8 @@ class TestZeroIsPaid:
 
         payment_status_changed.connect(on_status, weak=False)
         try:
-            with patch(
-                "baseapp_payments.holds.send_on_commit",
+            with patch_holds(
+                "send_on_commit",
                 side_effect=lambda signal, **kwargs: signal.send_robust(sender=CardHold, **kwargs),
             ):
                 yield changes
@@ -766,7 +767,7 @@ class TestZeroIsPaid:
     def test_the_signal_waits_for_the_commit(self, order, fake_stripe) -> None:
         hold = live_hold(fake_stripe, target=order)
 
-        with patch("baseapp_payments.holds.send_on_commit") as on_commit:
+        with patch_holds("send_on_commit") as on_commit:
             capture(hold.pk, 0, charge=Mock())
 
         sent = [

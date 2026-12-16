@@ -39,6 +39,7 @@ from baseapp_payments.holds import (
 from baseapp_payments.notifications import CARD_HOLD_FAILED_VERB
 from baseapp_payments.signals import card_hold_authorized, card_hold_failed
 from baseapp_payments.tasks import reschedule_card_hold, sweep_card_holds
+from baseapp_payments.tests.helpers import patch_holds
 from testproject.testapp.card_holds import HoldableOrderHoldTarget
 from testproject.testapp.models import HoldableOrder
 
@@ -788,7 +789,7 @@ class TestAFailedHoldIsFinal:
                 return None, connection_error()
             return real(claimed)
 
-        with patch.object(holds, "_create_off_session", side_effect=lose_the_answer):
+        with patch_holds("_create_off_session", side_effect=lose_the_answer):
             assert place_scheduled(hold.pk).status == PlacementStatus.IN_PROGRESS
             assert place_scheduled(hold.pk).status == PlacementStatus.PLACED
 
@@ -803,7 +804,7 @@ class TestAFailedHoldIsFinal:
         hold = due(holder)
         fake_stripe.fail_next("PaymentIntent.retrieve", connection_error())
 
-        with patch.object(holds, "is_idempotent_replay", return_value=True):
+        with patch_holds("is_idempotent_replay", return_value=True):
             assert place_scheduled(hold.pk).status == PlacementStatus.IN_PROGRESS
 
         assert reload(hold).placement_key
@@ -892,7 +893,7 @@ class TestAFailedHoldIsFinal:
             return answer
 
         with (
-            patch.object(holds, "_create_off_session", side_effect=date_moves_meanwhile),
+            patch_holds("_create_off_session", side_effect=date_moves_meanwhile),
             django_capture_on_commit_callbacks(execute=True),
         ):
             assert place_scheduled(hold.pk).status == expected
@@ -919,7 +920,7 @@ class TestAFailedHoldIsFinal:
             patch.object(
                 HoldableOrderHoldTarget, "filter_holdable", lambda self, queryset: queryset.none()
             ),
-            patch.object(holds, "release_on_commit"),
+            patch_holds("release_on_commit"),
         ):
             assert place_scheduled(hold.pk).status == PlacementStatus.REFUSED
         hold = reload(hold)
@@ -1552,7 +1553,7 @@ class TestEdges:
     ) -> None:
         hold = due(holder)
 
-        with patch.object(holds, "target_for_content_type_id", return_value=None):
+        with patch_holds("target_for_content_type_id", return_value=None):
             assert place_scheduled(hold.pk) is None
             assert reschedule_hold(hold.pk) is None
 
@@ -1573,7 +1574,7 @@ class TestEdges:
     ) -> None:
         fake_stripe.fail_next("SetupIntent.retrieve", connection_error())
 
-        with patch.object(holds, "is_idempotent_replay", return_value=True):
+        with patch_holds("is_idempotent_replay", return_value=True):
             result = place(holder, HoldableOrder(user=holder, target_date=days(30)))
 
         assert result.status == PlacementStatus.IN_PROGRESS
@@ -1608,7 +1609,7 @@ class TestEdges:
             CardHold.objects.filter(pk=claimed.pk).update(placement_key="someone-else")
             return answer
 
-        with patch.object(holds, "_create_off_session", side_effect=taken_over):
+        with patch_holds("_create_off_session", side_effect=taken_over):
             assert place_scheduled(hold.pk).status == PlacementStatus.IN_PROGRESS
 
         assert reload(hold).status == CardHold.Status.SCHEDULED

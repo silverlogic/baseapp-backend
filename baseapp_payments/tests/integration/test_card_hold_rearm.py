@@ -18,6 +18,7 @@ from baseapp_payments.holds import (
     find_placed,
     release,
 )
+from baseapp_payments.tests.helpers import patch_holds
 from testproject.testapp.models import HoldableOrder
 
 from ..card_hold_factories import CardHoldFactory
@@ -208,7 +209,7 @@ class TestRearm:
         assert fake_stripe.calls == []
 
         with (
-            patch.object(holds, "_may_hold", return_value=None),
+            patch_holds("_may_hold", return_value=None),
             django_capture_on_commit_callbacks(execute=True),
         ):
             assert hold_again(order, uuid.uuid4()).status == PlacementStatus.REFUSED
@@ -233,7 +234,7 @@ class TestRearm:
 
         # The early check passed before the hold changed: the lock decides.
         with (
-            patch.object(holds, "_may_hold", return_value=None),
+            patch_holds("_may_hold", return_value=None),
             django_capture_on_commit_callbacks(execute=True),
         ):
             result = hold_again(order, uuid.uuid4())
@@ -422,7 +423,7 @@ class TestAnUnconfirmedReleaseIsntDropped:
         previous = released_hold(order, release_confirmed_at=None)
         attempt_id = uuid.uuid4()
 
-        with patch.object(holds, "_may_hold", return_value=None):
+        with patch_holds("_may_hold", return_value=None):
             result = hold_again(order, attempt_id)
 
         assert result.status == PlacementStatus.IN_PROGRESS

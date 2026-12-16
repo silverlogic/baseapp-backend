@@ -36,6 +36,7 @@ from baseapp_payments.signals import (
     card_hold_retried,
 )
 from baseapp_payments.tasks import sweep_card_holds
+from baseapp_payments.tests.helpers import patch_holds
 from testproject.testapp.card_holds import HoldableOrderHoldTarget
 from testproject.testapp.models import HoldableOrder
 
@@ -414,7 +415,7 @@ class TestRefusals:
             CardHold.objects.filter(pk=seen.pk).update(kept_at=timezone.now())
             return real(seen, adapter, **filters)
 
-        with patch.object(holds, "_lock_target_and_hold", side_effect=kept_meanwhile):
+        with patch_holds("_lock_target_and_hold", side_effect=kept_meanwhile):
             result = retry_failed_hold(hold.pk, staff_member)
 
         assert result.refusal == RetryRefusal.NOT_FAILED
@@ -432,7 +433,7 @@ class TestRefusals:
             CardHold.objects.filter(pk=hold.pk).update(retry_count=1)
             return real(hold, *args)
 
-        with patch.object(holds, "_write_retry_claim", side_effect=raced):
+        with patch_holds("_write_retry_claim", side_effect=raced):
             result = retry_failed_hold(hold.pk, staff_member)
 
         assert result.refusal == RetryRefusal.NOT_FAILED
