@@ -1,7 +1,9 @@
+import uuid
 from unittest.mock import MagicMock, patch
 
 import pytest
 import stripe
+import swapper
 from django.urls import reverse
 from rest_framework import status
 
@@ -157,20 +159,25 @@ class TestPaymentMethodDeleteView:
         user_client: Client,
         held: bool,
     ) -> None:
-        """A scheduled hold would be left with no card to place or charge."""
-        from baseapp_payments.tests.card_hold_factories import (
-            CardHoldFactory,
-            HoldableOrderFactory,
-        )
+        """A hold being placed (or scheduled) would be left with no card to place or charge.
+
+        The hold is the unlinked ``pending`` kind, written directly: no target model or
+        ``card_hold_factories`` (which needs the test project's target), so this module
+        also runs in projects that import it with their own card hold setup."""
+        CardHold = swapper.load_model("baseapp_payments", "CardHold")
 
         mock_retrieve_customer.return_value = {"id": "cus_123"}
         mock_delete_payment_method.return_value = {}
         mock_list_payment_methods.return_value = stripe_list([{"id": "pm_123"}])
         customer = CustomerFactory(entity=user_client.user.profile, remote_customer_id="cus_123")
-        CardHoldFactory(
-            target=HoldableOrderFactory(user=user_client.user),
-            status="scheduled",
-            stripe_payment_intent_id=None,
+        CardHold.objects.create(
+            customer=user_client.user,
+            attempt_id=uuid.uuid4(),
+            status="pending",
+            currency="usd",
+            estimated_amount_cents=10_000,
+            buffer_percent=0,
+            amount_cents=10_000,
             stripe_payment_method_id="pm_123" if held else "pm_other",
         )
 
