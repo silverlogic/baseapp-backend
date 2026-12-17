@@ -214,7 +214,7 @@ def test_update_child_group_under_a_muted_parent_takes_effect(
 def test_query_groups_survives_an_audience_that_raises(
     notification_groups_registry, graphql_user_client
 ) -> None:
-    def broken(user):
+    def broken(user) -> None:
         raise AttributeError("no profile")
 
     register_notification_group("comments", label="Comments")

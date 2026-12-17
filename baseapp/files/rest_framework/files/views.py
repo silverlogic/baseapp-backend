@@ -1,4 +1,7 @@
+from typing import TYPE_CHECKING
+
 import swapper
+from django.db.models import QuerySet
 from django.utils.translation import gettext_lazy as _
 from rest_framework import mixins, permissions, status, viewsets
 from rest_framework.response import Response
@@ -11,6 +14,9 @@ from ..uploads.permissions import IsOwnerOrReadOnly
 from ..uploads.serializers import SetParentSerializer
 from ..utils import enforce_can_attach_to_parent
 from .serializers import FileSerializer
+
+if TYPE_CHECKING:
+    from ...models import AbstractFile
 
 File = swapper.load_model("baseapp_files", "File")
 
@@ -39,7 +45,7 @@ class FilesViewSet(
     lookup_field = "pk"
     lookup_url_kwarg = "pk"
 
-    def get_object(self):
+    def get_object(self) -> "AbstractFile":
         """Look up file by public_id instead of primary key."""
         from rest_framework.exceptions import NotFound
 
@@ -53,7 +59,7 @@ class FilesViewSet(
         self.check_object_permissions(self.request, obj)
         return obj
 
-    def get_queryset(self):
+    def get_queryset(self) -> QuerySet:
         """Filter files based on user and query params."""
         qs = File.objects.all()
 
@@ -79,7 +85,7 @@ class FilesViewSet(
         return qs.select_related("created_by", "parent__content_type").order_by("-created")
 
     @action(detail=True, methods=["post"], serializer_class=SetParentSerializer)
-    def set_parent(self, request, pk=None):
+    def set_parent(self, request, pk=None) -> Response:
         """
         Set parent for a standalone file.
 

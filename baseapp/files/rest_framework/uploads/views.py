@@ -1,10 +1,12 @@
 import logging
+from typing import TYPE_CHECKING
 
 import swapper
 from django.utils.translation import gettext_lazy as _
 from rest_framework import status, viewsets
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
+from rest_framework.serializers import Serializer
 from rest_framework.throttling import BaseThrottle
 
 from baseapp_core.rest_framework.decorators import action
@@ -20,6 +22,9 @@ from .serializers import (
     UploadResponseSerializer,
 )
 from .throttles import AnonymousUploadThrottle
+
+if TYPE_CHECKING:
+    from ...models import AbstractFile
 
 logger = logging.getLogger(__name__)
 
@@ -49,11 +54,11 @@ class FileUploadViewSet(CurrentProfileMixin, viewsets.GenericViewSet):
     lookup_field = "pk"
     lookup_url_kwarg = "pk"
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.upload_service = UploadService()
 
-    def get_object(self):
+    def get_object(self) -> "AbstractFile":
         """Look up file by public_id instead of primary key."""
         lookup_url_kwarg = self.lookup_url_kwarg or self.lookup_field
         public_id = self.kwargs[lookup_url_kwarg]
@@ -73,14 +78,14 @@ class FileUploadViewSet(CurrentProfileMixin, viewsets.GenericViewSet):
             throttles.append(AnonymousUploadThrottle())
         return throttles
 
-    def get_serializer_class(self):
+    def get_serializer_class(self) -> type[Serializer]:
         if self.action == "create":
             return InitiateUploadSerializer
         elif self.action == "complete":
             return CompleteUploadSerializer
         return InitiateUploadSerializer
 
-    def create(self, request):
+    def create(self, request) -> Response:
         """
         Initiate a multipart upload.
 
@@ -132,7 +137,7 @@ class FileUploadViewSet(CurrentProfileMixin, viewsets.GenericViewSet):
             raise ValidationError([_("Failed to initiate upload.")]) from None
 
     @action(detail=True, methods=["post"])
-    def complete(self, request, pk=None):
+    def complete(self, request, pk=None) -> Response:
         """
         Complete a multipart upload.
 
@@ -177,7 +182,7 @@ class FileUploadViewSet(CurrentProfileMixin, viewsets.GenericViewSet):
             logger.exception("Failed to complete upload")
             raise ValidationError([_("Failed to complete upload.")]) from None
 
-    def destroy(self, request, pk=None):
+    def destroy(self, request, pk=None) -> Response:
         """
         Abort a multipart upload.
 

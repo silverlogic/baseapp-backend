@@ -1,15 +1,19 @@
 import os
 import sys
+from collections.abc import Generator
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 import swapper
 from botocore.exceptions import ClientError
 from django.contrib.auth import get_user_model
+from django.contrib.auth.base_user import AbstractBaseUser
 from django.core.files.storage import FileSystemStorage, InMemoryStorage
 from django.test import override_settings
 from django.utils.functional import LazyObject
 
+from baseapp.files.models import AbstractFile
 from baseapp.files.storage import get_upload_handler
 from baseapp.files.storage.base import BaseUploadHandler
 from baseapp.files.storage.local import LocalUploadHandler
@@ -29,7 +33,7 @@ User = get_user_model()
 
 
 @pytest.fixture
-def user(db):
+def user(db) -> AbstractBaseUser:
     return User.objects.create_user(
         email="test@example.com",
         password="testpass123",
@@ -37,7 +41,7 @@ def user(db):
 
 
 @pytest.fixture
-def file_obj(user):
+def file_obj(user) -> AbstractFile:
     """Create a file object for testing."""
     return File.objects.create(
         file_name="test.mp4",
@@ -53,7 +57,7 @@ def file_obj(user):
 class TestBaseUploadHandler:
     """Tests for the base upload handler interface."""
 
-    def test_base_handler_is_abstract(self):
+    def test_base_handler_is_abstract(self) -> None:
         """Test that base handler cannot be instantiated."""
         with pytest.raises(TypeError):
             BaseUploadHandler()
@@ -276,11 +280,11 @@ class TestS3MultipartUploadHandler:
         assert name.startswith("files/")
         assert name.endswith(f".{expected_ext}")
 
-    def test_s3_handler_supports_multipart(self, s3_handler):
+    def test_s3_handler_supports_multipart(self, s3_handler) -> None:
         """Test that S3 handler supports multipart."""
         assert s3_handler.supports_multipart() is True
 
-    def test_s3_initiate_upload(self, s3_handler, file_obj, mock_s3_client):
+    def test_s3_initiate_upload(self, s3_handler, file_obj, mock_s3_client) -> None:
         """Test S3 multipart upload initiation."""
         result = s3_handler.initiate_upload(file_obj, num_parts=2, part_size=5242880)
 
@@ -294,17 +298,17 @@ class TestS3MultipartUploadHandler:
         mock_s3_client.create_multipart_upload.assert_called_once()
         assert mock_s3_client.generate_presigned_url.call_count == 2
 
-    def test_s3_initiate_upload_validates_part_count(self, s3_handler, file_obj):
+    def test_s3_initiate_upload_validates_part_count(self, s3_handler, file_obj) -> None:
         """Test that S3 handler validates max part count."""
         with pytest.raises(ValueError, match="maximum 10,000 parts"):
             s3_handler.initiate_upload(file_obj, num_parts=10001, part_size=5242880)
 
-    def test_s3_initiate_upload_validates_part_size(self, s3_handler, file_obj):
+    def test_s3_initiate_upload_validates_part_size(self, s3_handler, file_obj) -> None:
         """Test that S3 handler validates minimum part size."""
         with pytest.raises(ValueError, match="minimum 5MB"):
             s3_handler.initiate_upload(file_obj, num_parts=2, part_size=1048576)
 
-    def test_s3_complete_upload(self, s3_handler, file_obj, mock_s3_client):
+    def test_s3_complete_upload(self, s3_handler, file_obj, mock_s3_client) -> None:
         """Test S3 multipart upload completion."""
         parts = [
             {"part_number": 1, "etag": "abc123"},
@@ -321,13 +325,15 @@ class TestS3MultipartUploadHandler:
         assert call_args.kwargs["UploadId"] == "test-upload-id"
         assert len(call_args.kwargs["MultipartUpload"]["Parts"]) == 2
 
-    def test_s3_abort_upload(self, s3_handler, file_obj, mock_s3_client):
+    def test_s3_abort_upload(self, s3_handler, file_obj, mock_s3_client) -> None:
         """Test S3 multipart upload abort."""
         s3_handler.abort_upload(file_obj, "test-upload-id")
 
         mock_s3_client.abort_multipart_upload.assert_called_once()
 
-    def test_s3_abort_upload_handles_no_such_upload(self, s3_handler, file_obj, mock_s3_client):
+    def test_s3_abort_upload_handles_no_such_upload(
+        self, s3_handler, file_obj, mock_s3_client
+    ) -> None:
         """Test that abort handles NoSuchUpload error gracefully."""
         mock_s3_client.abort_multipart_upload.side_effect = ClientError(
             {"Error": {"Code": "NoSuchUpload"}}, "abort_multipart_upload"
@@ -336,7 +342,9 @@ class TestS3MultipartUploadHandler:
         # Should not raise exception
         s3_handler.abort_upload(file_obj, "test-upload-id")
 
-    def test_s3_abort_upload_raises_other_errors(self, s3_handler, file_obj, mock_s3_client):
+    def test_s3_abort_upload_raises_other_errors(
+        self, s3_handler, file_obj, mock_s3_client
+    ) -> None:
         """Test that abort raises other errors."""
         mock_s3_client.abort_multipart_upload.side_effect = ClientError(
             {"Error": {"Code": "AccessDenied"}}, "abort_multipart_upload"
@@ -351,22 +359,22 @@ class TestLocalUploadHandler:
     """Tests for local upload handler."""
 
     @pytest.fixture
-    def local_handler(self):
+    def local_handler(self) -> LocalUploadHandler:
         """Create local handler."""
         return LocalUploadHandler()
 
     @pytest.fixture
-    def temp_media_root(self, tmp_path):
+    def temp_media_root(self, tmp_path) -> Generator[Path, None, None]:
         """Use temporary directory for media root. override_settings (not patch.object)
         so the files storage drops its cached location."""
         with override_settings(MEDIA_ROOT=str(tmp_path)):
             yield tmp_path
 
-    def test_local_handler_does_not_support_true_multipart(self, local_handler):
+    def test_local_handler_does_not_support_true_multipart(self, local_handler) -> None:
         """Test that local handler doesn't support true multipart."""
         assert local_handler.supports_multipart() is False
 
-    def test_local_initiate_upload(self, local_handler, file_obj, temp_media_root):
+    def test_local_initiate_upload(self, local_handler, file_obj, temp_media_root) -> None:
         """Test local upload initiation."""
         result = local_handler.initiate_upload(file_obj, num_parts=2, part_size=5242880)
 
@@ -379,7 +387,7 @@ class TestLocalUploadHandler:
         temp_dir = temp_media_root / "temp_uploads" / result["upload_id"]
         assert temp_dir.exists()
 
-    def test_local_upload_part(self, local_handler, file_obj, temp_media_root):
+    def test_local_upload_part(self, local_handler, file_obj, temp_media_root) -> None:
         """Test uploading a part to local storage."""
         upload_id = "test-upload-123"
         data = b"test file content"
@@ -394,7 +402,7 @@ class TestLocalUploadHandler:
         assert part_file.exists()
         assert part_file.read_bytes() == data
 
-    def test_local_complete_upload(self, local_handler, file_obj, temp_media_root):
+    def test_local_complete_upload(self, local_handler, file_obj, temp_media_root) -> None:
         """Test completing local upload."""
         upload_id = "test-upload-123"
 
@@ -422,7 +430,7 @@ class TestLocalUploadHandler:
         # Check temp directory was cleaned up
         assert not temp_dir.exists()
 
-    def test_local_abort_upload(self, local_handler, file_obj, temp_media_root):
+    def test_local_abort_upload(self, local_handler, file_obj, temp_media_root) -> None:
         """Test aborting local upload."""
         upload_id = "test-upload-123"
 

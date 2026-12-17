@@ -1,6 +1,5 @@
 import graphene
 import swapper
-from django.apps import apps
 from django.utils.translation import gettext_lazy as _
 from graphql.error import GraphQLError
 from graphql_relay.connection.arrayconnection import offset_to_cursor
@@ -9,6 +8,7 @@ from baseapp_core.graphql import RelayMutation, get_obj_from_relay_id, login_req
 from baseapp_core.models import DocumentId
 
 from ..permissions import ADD_REPORT_PERMISSION
+from ..utils import is_self_report
 from .object_types import ReportsInterface
 
 Report = swapper.load_model("baseapp_reports", "Report")
@@ -38,15 +38,7 @@ class ReportCreate(RelayMutation):
                 extensions={"code": "permission_required"},
             )
 
-        if apps.is_installed("baseapp_profiles"):
-            current_profile = getattr(info.context.user, "current_profile", None)
-            is_self_report = bool(current_profile and current_profile.relay_id == target.relay_id)
-        else:
-            is_self_report = getattr(target, "user_id", None) == info.context.user.id or (
-                getattr(target, "pk", None) == info.context.user.id
-            )
-
-        if is_self_report:
+        if is_self_report(info.context.user, target):
             raise GraphQLError(
                 str(_("You cannot report yourself")),
                 extensions={"code": "invalid_action"},

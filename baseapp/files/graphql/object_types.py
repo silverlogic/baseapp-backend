@@ -1,6 +1,9 @@
+from typing import TYPE_CHECKING
+
 import django_filters
 import graphene
 import swapper
+from django.db.models.fields.files import FieldFile
 
 from baseapp_auth.graphql.permissions import PermissionsInterface
 from baseapp_core.graphql import DjangoObjectType, FileInterface
@@ -8,6 +11,9 @@ from baseapp_core.graphql import Node as RelayNode
 from baseapp_core.plugins import graphql_shared_interfaces
 
 from .fields import FileThumbnailField
+
+if TYPE_CHECKING:
+    from ..models import AbstractFile
 
 File = swapper.load_model("baseapp_files", "File")
 file_app_label = File._meta.app_label
@@ -42,13 +48,13 @@ class AbstractFileObjectType:
         filterset_class = FileFilter
 
     @classmethod
-    def get_node(cls, info: graphene.ResolveInfo, id: str):
+    def get_node(cls, info: graphene.ResolveInfo, id: str) -> "AbstractFile | None":
         node = super().get_node(info, id)
         if node is not None and not can_view_file(info, node):
             return None
         return node
 
-    def resolve_url(self, info, **kwargs):
+    def resolve_url(self, info, **kwargs) -> str | None:
         """On private storage the URL is signed and expires; None for viewers
         without ``view_file``."""
         if not can_view_file(info, self):
@@ -59,7 +65,7 @@ class AbstractFileObjectType:
             return None
         return info.context.build_absolute_uri(self.file.url)
 
-    def resolve_thumbnail(self, info, **kwargs):
+    def resolve_thumbnail(self, info, **kwargs) -> FieldFile | None:
         """Same rule as ``url``: None for viewers without ``view_file``."""
         if not can_view_file(info, self):
             return None
