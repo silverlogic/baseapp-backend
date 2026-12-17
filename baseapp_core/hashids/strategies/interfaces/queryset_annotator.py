@@ -14,7 +14,8 @@ class QuerysetAnnotatorStrategy:
         """Annotations that load the public id of `model_cls` rows.
 
         `field` is the path, on the annotated queryset, to the `model_cls` pk: "pk" for the
-        queryset's own rows, or a foreign key path such as "author" or "post__author" for related
-        rows. `alias` is the name of the annotation.
+        queryset's own rows, or a path such as "author__pk" or "post__author__pk" for related
+        rows. Keep the `__pk`: a foreign key with `to_field` does not store the related pk.
+        `alias` is the name of the annotation.
         """
         raise NotImplementedError

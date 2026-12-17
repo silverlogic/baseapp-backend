@@ -1,17 +1,19 @@
 from typing import TYPE_CHECKING, Any, Optional, Type
 
 from django.conf import settings
-from django.core.exceptions import FieldDoesNotExist
+from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import FieldDoesNotExist, ObjectDoesNotExist
 from django.db.models import F, QuerySet
+from django.db.models.query import ModelIterable
 
 from baseapp_core.hashids.models import LegacyWithPkMixin
 from baseapp_core.hashids.strategies.bundle import HashidsStrategyBundle
 from baseapp_core.hashids.utils import is_uuid4
-from baseapp_core.models import DocumentIdMixin
+from baseapp_core.models import DocumentId, DocumentIdMixin
 from baseapp_core.utils import has_autoincrement_pk
 
 if TYPE_CHECKING:
-    from django.db.models import Model
+    from django.db.models import ForeignKey, Model
 
 
 def _is_public_id_logic_enabled() -> bool:
@@ -211,9 +213,14 @@ def drf_get_pk_from_public_id_or_pk(
             return None
     if allow_pk_lookup is None:
         allow_pk_lookup = is_public_id_pk_lookup_allowed()
-    if allow_pk_lookup and str(value).isascii() and str(value).isdigit():
-        return int(value)
-    return None
+    if not allow_pk_lookup:
+        return None
+    try:
+        text = str(value)
+        return int(text) if text.isascii() and text.isdigit() else None
+    except ValueError:
+        # More digits than Python converts (`sys.get_int_max_str_digits()`), so not a pk.
+        return None
 
 
 def _get_related_model_for_path(model_cls: type, path: str) -> type:
@@ -231,6 +238,16 @@ def _get_related_model_for_path(model_cls: type, path: str) -> type:
     return current
 
 
+def can_annotate_public_ids(queryset: Any) -> bool:
+    """Whether `annotate_public_ids` can be applied to `queryset`: it yields model instances (not
+    `.values()` rows) and is not a union, intersection or difference."""
+    return (
+        isinstance(queryset, QuerySet)
+        and queryset._iterable_class is ModelIterable
+        and not queryset.query.combinator
+    )
+
+
 def annotate_public_ids(queryset: QuerySet, *fk_paths: str, include_self: bool = True) -> QuerySet:
     """Load public ids in the queryset itself, so serializing a list costs no query per row.
 
@@ -238,9 +255,10 @@ def annotate_public_ids(queryset: QuerySet, *fk_paths: str, include_self: bool =
       already annotated). `DocumentIdMixin.public_id` reads it.
     - Each foreign key path gets `<path>_public_id`, for example `annotate_public_ids(qs, "author",
       "post__author")` adds `author_public_id` and `post__author_public_id`.
-      `PublicIdRelatedField` reads it through `get_annotated_public_id`, which also checks the
-      `<prefix>_public_id_pk` annotations (the key of each relation on the path as loaded) so
-      that it ignores the public id once a relation is reassigned, as an update does.
+      `PublicIdRelatedField` and `PublicIdField` read it through `get_annotated_public_id`,
+      which also checks the `<prefix>_public_id_pk` annotations (the key of each relation on the
+      path as loaded) so that it ignores the public id once a relation is reassigned, as an
+      update does.
 
     Only models that use the public id strategy are annotated, so with `ENABLE_PUBLIC_ID_LOGIC =
     False`, or for a model without `DocumentIdMixin`, this adds nothing. Paths must follow
@@ -263,7 +281,10 @@ def annotate_public_ids(queryset: QuerySet, *fk_paths: str, include_self: bool =
         alias = f"{path}_public_id"
         if should_use_public_id(related_model) and alias not in queryset.query.annotations:
             annotations.update(
-                strategy.queryset_annotator.get_annotations(related_model, field=path, alias=alias)
+                # `__pk` because a foreign key with `to_field` does not store the related pk.
+                strategy.queryset_annotator.get_annotations(
+                    related_model, field=f"{path}__pk", alias=alias
+                )
             )
             # The key each relation on the path had when the row was loaded, so that
             # `get_annotated_public_id` can tell when the relation was reassigned since.
@@ -324,3 +345,49 @@ def get_annotated_public_id(instance: "Model", path: str) -> Any | None:
         if obj is None:
             return None
     return public_id
+
+
+def _get_foreign_key(model_cls: type, name: str) -> "ForeignKey | None":
+    """The foreign key or forward one-to-one field called `name`, or None if it is not one."""
+    try:
+        field = model_cls._meta.get_field(name)
+    except FieldDoesNotExist:
+        return None
+    return field if field.concrete and (field.many_to_one or field.one_to_one) else None
+
+
+def get_unloaded_related_public_id(instance: "Model", path: str) -> Any | None:
+    """The public id of the row at the end of `path` (`__`-separated foreign keys), read from the
+    last foreign key without loading that row. The rows before it are loaded.
+
+    None when there is nothing to save or the key alone is not enough, so callers read the
+    related object instead: `path` has something other than foreign keys, the last one is null,
+    already loaded or has a `to_field` other than the pk, or its model does not use public ids.
+    """
+    *parents, name = path.split("__")
+    for parent in parents:
+        if _get_foreign_key(type(instance), parent) is None:
+            return None
+        try:
+            instance = getattr(instance, parent)
+        except ObjectDoesNotExist:
+            return None
+        if instance is None:
+            return None
+
+    field = _get_foreign_key(type(instance), name)
+    if field is None or field.is_cached(instance):
+        return None
+    related_model = field.related_model
+    if not should_use_public_id(related_model) or not field.target_field.primary_key:
+        return None
+    key = getattr(instance, field.attname)
+    if key is None:
+        return None
+    return (
+        DocumentId.objects.filter(
+            content_type=ContentType.objects.get_for_model(related_model), object_id=key
+        )
+        .values_list("public_id", flat=True)
+        .first()
+    )

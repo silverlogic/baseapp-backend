@@ -2,6 +2,7 @@ import uuid
 
 import pytest
 from django.contrib.contenttypes.models import ContentType
+from django.db.models import Model, QuerySet
 from django.test import override_settings
 from rest_framework import serializers
 
@@ -11,11 +12,14 @@ from testproject.testapp.models import (
     DummyLegacyModel,
     DummyPublicIdChildModel,
     DummyPublicIdModel,
+    DummyToFieldChildModel,
 )
 from testproject.testapp.tests.factories import (
     DummyLegacyModelFactory,
     DummyPublicIdChildModelFactory,
+    DummyPublicIdCodeModelFactory,
     DummyPublicIdModelFactory,
+    DummyToFieldChildModelFactory,
 )
 
 pytestmark = pytest.mark.django_db
@@ -47,6 +51,17 @@ class ChildSerializer(serializers.ModelSerializer):
         fields = ("id", "name", "parent", "previous_parent", "legacy", "tags")
 
 
+def warm_content_types(*models: type[Model]) -> None:
+    """Fill the content type cache, so a query count does not depend on test order."""
+    for model in models:
+        ContentType.objects.get_for_model(model)
+
+
+class ParentFieldSerializer(serializers.Serializer):
+    parent_id = PublicIdField(source="parent")
+    previous_parent = PublicIdField(source="previous.parent")
+
+
 class TestPublicIdField:
     def test_renders_public_id(self) -> None:
         dummy = DummyPublicIdModelFactory()
@@ -57,6 +72,33 @@ class TestPublicIdField:
         field = PublicIdField(source="parent")
         field.bind("parent_id", serializers.Serializer())
         assert field.to_representation(field.get_attribute(child)) == str(child.parent.public_id)
+
+    def test_related_object_costs_no_query_per_row_when_annotated(
+        self, django_assert_num_queries
+    ) -> None:
+        for _ in range(3):
+            DummyPublicIdChildModelFactory(previous=DummyPublicIdChildModelFactory())
+        expected = [
+            (str(child.parent.public_id), str(child.previous.parent.public_id))
+            for child in DummyPublicIdChildModel.objects.exclude(previous=None).order_by("pk")
+        ]
+        warm_content_types(DummyPublicIdModel, DummyPublicIdChildModel)
+
+        queryset = annotate_public_ids(
+            DummyPublicIdChildModel.objects.exclude(previous=None).order_by("pk"),
+            "parent",
+            "previous__parent",
+        )
+        with django_assert_num_queries(1):
+            data = ParentFieldSerializer(queryset, many=True).data
+        assert [(row["parent_id"], row["previous_parent"]) for row in data] == expected
+
+    def test_related_object_follows_a_reassigned_relation(self) -> None:
+        child = DummyPublicIdChildModelFactory(previous=DummyPublicIdChildModelFactory())
+        new_parent = DummyPublicIdModelFactory()
+        row = annotate_public_ids(DummyPublicIdChildModel.objects.all(), "parent").get(pk=child.pk)
+        row.parent = new_parent
+        assert ParentFieldSerializer(row).data["parent_id"] == str(new_parent.public_id)
 
     def test_renders_pk_for_models_without_public_ids(self) -> None:
         legacy = DummyLegacyModelFactory()
@@ -69,6 +111,66 @@ class TestPublicIdField:
 
 
 class TestPublicIdRelatedField:
+    @pytest.mark.parametrize("value", ["9" * 5000, "9" * 25, "+1", " 1"])
+    def test_rejects_numbers_that_are_not_pks(self, value: str) -> None:
+        DummyPublicIdModelFactory()
+        serializer = ChildSerializer(data={"name": "x", "parent": value})
+        assert not serializer.is_valid()
+        assert "parent" in serializer.errors
+
+    def test_foreign_key_costs_one_query_without_the_annotation(
+        self, django_assert_num_queries
+    ) -> None:
+        children = DummyPublicIdChildModelFactory.create_batch(3)
+        warm_content_types(DummyPublicIdModel)
+
+        class ParentOnlySerializer(serializers.Serializer):
+            parent = PublicIdRelatedField(read_only=True)
+
+        # 1 for the rows and 1 DocumentId query per row. The parents are not loaded.
+        with django_assert_num_queries(4):
+            data = ParentOnlySerializer(
+                DummyPublicIdChildModel.objects.order_by("pk"), many=True
+            ).data
+        assert [row["parent"] for row in data] == [str(c.parent.public_id) for c in children]
+
+    def test_choices_load_the_public_ids_in_one_query(self, django_assert_num_queries) -> None:
+        parents = DummyPublicIdModelFactory.create_batch(3)
+        warm_content_types(DummyPublicIdModel)
+        field = PublicIdRelatedField(queryset=DummyPublicIdModel.objects.order_by("pk"))
+        many = PublicIdRelatedField(queryset=DummyPublicIdModel.objects.order_by("pk"), many=True)
+        expected = [str(parent.public_id) for parent in parents]
+
+        with django_assert_num_queries(1):
+            assert list(field.get_choices()) == expected
+        with django_assert_num_queries(1):
+            assert list(field.get_choices(cutoff=2)) == expected[:2]
+        with django_assert_num_queries(1):
+            assert list(many.get_choices()) == expected
+        assert PublicIdRelatedField(read_only=True).get_choices() == {}
+
+    def test_choices_of_a_combined_queryset(self) -> None:
+        first, second = DummyPublicIdModelFactory.create_batch(2)
+        objects = DummyPublicIdModel.objects
+        field = PublicIdRelatedField(
+            queryset=objects.filter(pk=first.pk).union(objects.filter(pk=second.pk))
+        )
+        assert set(field.get_choices()) == {str(first.public_id), str(second.public_id)}
+
+    @pytest.mark.parametrize("annotated", [True, False])
+    def test_foreign_key_with_to_field(self, annotated: bool) -> None:
+        # `parent`'s code is the pk of another row, whose public id must not be rendered.
+        parent = DummyPublicIdCodeModelFactory(code=DummyPublicIdCodeModelFactory().pk)
+        DummyToFieldChildModelFactory(parent=parent)
+
+        class ToFieldSerializer(serializers.Serializer):
+            parent = PublicIdRelatedField(read_only=True)
+
+        queryset: QuerySet = DummyToFieldChildModel.objects.all()
+        if annotated:
+            queryset = annotate_public_ids(queryset, "parent")
+        assert ToFieldSerializer(queryset.get()).data["parent"] == str(parent.public_id)
+
     def test_renders_public_ids(self) -> None:
         legacy = DummyLegacyModelFactory()
         previous = DummyPublicIdChildModelFactory()
