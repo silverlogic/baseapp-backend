@@ -26,7 +26,7 @@ class ProfileObjectType(DjangoObjectType):
 
 ### Making DRF endpoints compatible with HashIds
 
-Every piece below falls back to plain primary keys for a model without `DocumentIdMixin`, or when `ENABLE_PUBLIC_ID_LOGIC = False`, so it is safe to use on any model.
+Every piece below falls back to plain primary keys for a model without `DocumentIdMixin`, or when `ENABLE_PUBLIC_ID_LOGIC = False`, so it is safe to use on any model, including one whose primary key is a UUID.
 
 #### Lookups: `PublicIdLookupMixin`
 
@@ -40,7 +40,7 @@ class PostViewSet(PublicIdLookupMixin, viewsets.ModelViewSet):
 ```
 
 - A public id of another model, or one that maps to nothing, answers 404.
-- The integer pk is still accepted while `allow_pk_lookup` is true. Set it on the ViewSet, or project-wide with `BASEAPP_PUBLIC_ID_ALLOW_PK_LOOKUP` (default `True`). When it is false, `/posts/12/` answers 404 for a model that uses public ids.
+- The integer pk is still accepted while `allow_pk_lookup` is true. Set it on the ViewSet, or project-wide with `BASEAPP_PUBLIC_ID_ALLOW_PK_LOOKUP` (default `True`). When it is false, a model that uses public ids is found by its public id only: `/posts/12/` answers 404, and so does a custom route such as `<int:pk>`.
 - `lookup_value_regex` defaults to `PUBLIC_ID_LOOKUP_REGEX` (an integer or a UUID4), so the router emits one detail pattern for both. A ViewSet that looks up by something else (a slug, a non-UUID4 key) sets its own `lookup_value_regex`.
 - `filter_queryset` annotates `mapped_public_id`, so rendering `public_id` in a list costs no query per row, even when the ViewSet overrides `get_queryset`. Set `annotate_mapped_public_id = False` to skip it. `get_queryset()` itself is not annotated: a custom action that serializes `self.get_queryset()` directly should pass it through `self.filter_queryset()` or `annotate_public_ids()`.
 
@@ -48,7 +48,7 @@ class PostViewSet(PublicIdLookupMixin, viewsets.ModelViewSet):
 
 `baseapp_core.rest_framework.fields` has two fields:
 
-- `PublicIdField()`: read-only, renders the object's public id (`source="*"` by default). Use it for `id` in plain `Serializer`s, or with `source="<relation>"` for a related object.
+- `PublicIdField()`: read-only, renders the object's public id (`source="*"` by default). Use it for `id` in plain `Serializer`s, or with `source="<relation>"` for a related object, whose `annotate_public_ids` annotation it reads.
 - `PublicIdRelatedField(queryset=...)`: a `PrimaryKeyRelatedField` that renders and accepts public ids. A public id of another model is a validation error. An integer pk is accepted while `allow_pk_lookup` is true (field argument, default `BASEAPP_PUBLIC_ID_ALLOW_PK_LOOKUP`). It supports `many=True`.
 
 ```python
@@ -60,7 +60,7 @@ class PostSerializer(serializers.Serializer):
     tags = PublicIdRelatedField(queryset=Tag.objects.all(), many=True)
 ```
 
-`baseapp_core.rest_framework.serializers.ModelSerializer` already renders the model's own `id` as its public id. With `BASEAPP_REST_PUBLIC_ID_RELATED_FIELDS = True` (default `False`, because it changes the output of existing endpoints) it also maps foreign keys and many-to-many fields to models that use public ids onto `PublicIdRelatedField`. Every such field then reads the related object's public id, which costs one query per related object unless the queryset loads it (see [Avoiding a query per row](#avoiding-a-query-per-row-annotate_public_ids)), so annotate or prefetch the list querysets before turning the setting on.
+`baseapp_core.rest_framework.serializers.ModelSerializer` already renders the model's own `id` as its public id. With `BASEAPP_REST_PUBLIC_ID_RELATED_FIELDS = True` (default `False`, because it changes the output of existing endpoints) it also maps foreign keys and many-to-many fields to models that use public ids onto `PublicIdRelatedField`. It only replaces DRF's own `PrimaryKeyRelatedField`: a serializer with its own `serializer_related_field`, or a field with a `pk_field` in `Meta.extra_kwargs`, keeps what it configured. Every replaced field then reads the related object's public id, which costs one query per related object unless the queryset loads it (see [Avoiding a query per row](#avoiding-a-query-per-row-annotate_public_ids)), so annotate or prefetch the list querysets before turning the setting on.
 
 #### Filters: `PublicIdFilter` and `PublicIdMultipleFilter`
 
@@ -75,7 +75,7 @@ class PostFilterSet(django_filters.FilterSet):
     tag = PublicIdFilter(field_name="tags", model=Tag, distinct=True)
 ```
 
-The model is inferred from `field_name` on the FilterSet's model, or given with `model=`. An id of another model, a malformed value, or an integer pk while pk lookups are disallowed, is a 400. A public id that maps to no row matches nothing (an empty list), the same answer as an existing id outside the queryset, so the filter does not tell whether an id exists. Both take `allow_pk_lookup=`.
+The model is inferred from `field_name` on the FilterSet's model, or given with `model=`. A malformed value, or an integer pk while pk lookups are disallowed, is a 400. A public id that is unknown or belongs to another model matches nothing (an empty list), the same answer as an existing id outside the queryset, so the filter does not tell whether an id exists. Both take `allow_pk_lookup=`.
 
 #### Avoiding a query per row: `annotate_public_ids`
 
@@ -90,11 +90,11 @@ def get_queryset(self):
 ```
 
 - The queryset's own rows get `mapped_public_id` (pass `include_self=False` to skip), which `public_id` reads.
-- Each path gets `<path>_public_id` (`author_public_id`, `thread__owner_public_id`), which `PublicIdRelatedField` reads for the matching `source`. Paths must follow foreign keys or one-to-one fields.
-- Each relation on a path also gets `<prefix>_public_id_pk` (`author_public_id_pk`, `thread_public_id_pk`, `thread__owner_public_id_pk`): its key when the row was loaded. `PublicIdRelatedField` reads the public id through `get_annotated_public_id(instance, path)`, which returns `None` once a relation on the path has been reassigned on the instance, so the response to an update renders the new related id rather than the annotated one.
+- Each path gets `<path>_public_id` (`author_public_id`, `thread__owner_public_id`), which `PublicIdRelatedField` and `PublicIdField` read for the matching `source`. Paths must follow foreign keys or one-to-one fields.
+- Each relation on a path also gets `<prefix>_public_id_pk` (`author_public_id_pk`, `thread_public_id_pk`, `thread__owner_public_id_pk`): its key when the row was loaded. Both fields read the public id through `get_annotated_public_id(instance, path)`, which returns `None` once a relation on the path has been reassigned on the instance, so the response to an update renders the new related id rather than the annotated one.
 - For many-to-many and reverse relations, prefetch the documents instead: `prefetch_related("tags__document")`. `public_id` reads a prefetched `document` relation without a query.
 
-Lower level, `PublicIdQuerysetAnnotatorStrategy.get_annotations(model_cls, field="pk", alias="mapped_public_id")` returns the annotation for any pk path and alias.
+Lower level, `PublicIdQuerysetAnnotatorStrategy.get_annotations(model_cls, field="pk", alias="mapped_public_id")` returns the annotation for any pk path and alias. For a related row, pass the path to its pk (`field="author__pk"`).
 
 #### Resolving ids by hand
 
