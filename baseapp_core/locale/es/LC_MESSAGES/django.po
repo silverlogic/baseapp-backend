@@ -95,6 +95,25 @@ msgstr "objetivo"
 msgid "N+1 detection"
 msgstr "Detección de N+1"
 
+#: rest_framework/fields.py
+msgid "This field is required."
+msgstr "Este campo es obligatorio."
+
+#: rest_framework/fields.py
+#, python-brace-format
+msgid "Invalid id \"{pk_value}\" - object does not exist."
+msgstr "Id \"{pk_value}\" no válido: el objeto no existe."
+
+#: rest_framework/fields.py
+#, python-brace-format
+msgid "Incorrect type. Expected an id, received {data_type}."
+msgstr "Tipo incorrecto. Se esperaba un id y se recibió {data_type}."
+
+#: rest_framework/filters.py
+msgid "Select a valid id. That id is not one of the available choices."
+msgstr ""
+"Selecciona un id válido. Ese id no está entre las opciones disponibles."
+
 #: templates/admin/base_site.html
 msgid "BaseApp staging logo"
 msgstr "Logo de BaseApp (staging)"
