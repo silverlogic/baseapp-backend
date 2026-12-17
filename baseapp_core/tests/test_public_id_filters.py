@@ -6,10 +6,18 @@ from django.http import QueryDict
 from django.test import override_settings
 
 from baseapp_core.rest_framework.filters import PublicIdFilter, PublicIdMultipleFilter
-from testproject.testapp.models import DummyPublicIdChildModel, DummyPublicIdModel
+from testproject.testapp.models import (
+    DummyPublicIdChildModel,
+    DummyPublicIdModel,
+    DummyToFieldChildModel,
+    DummyUUIDModel,
+)
 from testproject.testapp.tests.factories import (
     DummyLegacyModelFactory,
     DummyPublicIdChildModelFactory,
+    DummyPublicIdCodeModelFactory,
+    DummyToFieldChildModelFactory,
+    DummyUUIDModelFactory,
 )
 
 pytestmark = pytest.mark.django_db
@@ -22,7 +30,10 @@ class ChildFilterSet(django_filters.FilterSet):
     previous_parent = PublicIdFilter(field_name="previous__parent")
     tag = PublicIdFilter(field_name="tags", model=DummyPublicIdModel, distinct=True)
     legacy = PublicIdFilter()
+    legacies = PublicIdMultipleFilter(field_name="legacy")
     not_parent = PublicIdFilter(field_name="parent", exclude=True)
+    pk = PublicIdFilter(field_name="pk")
+    parent_pk = PublicIdFilter(field_name="parent__pk")
 
     class Meta:
         model = DummyPublicIdChildModel
@@ -72,28 +83,75 @@ class TestPublicIdFilters:
         assert rows is None
         assert "parent" in filterset.errors
 
-    def test_rejects_another_models_public_id(self) -> None:
-        child = DummyPublicIdChildModelFactory()
-        for params in (
-            {"parent": str(child.public_id)},
-            {"parents": str(child.public_id)},
-            {"id": str(child.parent.public_id)},
-        ):
-            filterset, rows = filter_children(params)
-            assert rows is None, params
-            assert set(filterset.errors) == set(params)
-
-    @pytest.mark.parametrize("value", ["abc", str(uuid.uuid1()), "12abc"])
-    def test_rejects_invalid_values(self, value: str) -> None:
-        filterset, rows = filter_children({"parent": value})
+    @pytest.mark.parametrize("name", ["parent", "parents", "legacy", "legacies"])
+    @pytest.mark.parametrize("value", ["abc", str(uuid.uuid1()), "12abc", "9" * 5000])
+    def test_rejects_invalid_values(self, name: str, value: str) -> None:
+        filterset, rows = filter_children({name: value})
         assert rows is None
+        assert set(filterset.errors) == {name}
 
-    def test_unknown_public_id_matches_nothing(self) -> None:
+    @pytest.mark.parametrize("name", ["parent", "parents", "legacy", "legacies", "id"])
+    def test_out_of_range_pk_matches_nothing(self, name: str) -> None:
+        DummyPublicIdChildModelFactory(legacy=DummyLegacyModelFactory())
+        assert filter_children({name: "9" * 25})[1] == []
+
+    def test_pk_alias(self) -> None:
+        child, _other = DummyPublicIdChildModelFactory.create_batch(2)
+        assert filter_children({"pk": str(child.public_id)})[1] == [child]
+        assert filter_children({"parent_pk": str(child.parent.public_id)})[1] == [child]
+
+    @pytest.mark.parametrize("name", ["parent", "parents"])
+    def test_foreign_key_with_to_field(self, name: str) -> None:
+        class ToFieldFilterSet(django_filters.FilterSet):
+            parent = PublicIdFilter()
+            parents = PublicIdMultipleFilter(field_name="parent")
+
+            class Meta:
+                model = DummyToFieldChildModel
+                fields = []
+
+        parent = DummyPublicIdCodeModelFactory()
+        # `other`'s code is `parent`'s pk, so comparing the stored code would match `other`'s row.
+        other = DummyPublicIdCodeModelFactory(code=parent.pk)
+        child = DummyToFieldChildModelFactory(parent=parent)
+        DummyToFieldChildModelFactory(parent=other)
+
+        filterset = ToFieldFilterSet(
+            {name: str(parent.public_id)}, queryset=DummyToFieldChildModel.objects.all()
+        )
+        assert filterset.is_valid(), filterset.errors
+        assert list(filterset.qs) == [child]
+
+    def test_foreign_key_filter_adds_no_join(self) -> None:
+        child = DummyPublicIdChildModelFactory()
+        filterset = ChildFilterSet(
+            {"parent": str(child.parent.public_id)},
+            queryset=DummyPublicIdChildModel.objects.all(),
+        )
+        assert "JOIN" not in str(filterset.qs.query)
+
+    def test_uuid_primary_key(self) -> None:
+        class UUIDFilterSet(django_filters.FilterSet):
+            id = PublicIdFilter()
+
+            class Meta:
+                model = DummyUUIDModel
+                fields = []
+
+        row, _other = DummyUUIDModelFactory.create_batch(2)
+        queryset = DummyUUIDModel.objects.all()
+        assert list(UUIDFilterSet({"id": str(row.pk)}, queryset=queryset).qs) == [row]
+        assert not UUIDFilterSet({"id": "12"}, queryset=queryset).is_valid()
+
+    def test_unknown_and_foreign_public_ids_match_nothing(self) -> None:
         # The same answer as for an existing id outside the queryset, so the filter does not
         # tell whether an id exists.
         child = DummyPublicIdChildModelFactory()
-        unknown = str(uuid.uuid4())
+        for value in (str(uuid.uuid4()), str(child.public_id)):
+            self.assert_matches_nothing(child, value)
+        assert filter_children({"id": str(child.parent.public_id)})[1] == []
 
+    def assert_matches_nothing(self, child: DummyPublicIdChildModel, unknown: str) -> None:
         assert filter_children({"parent": unknown})[1] == []
         assert filter_children({"parents": unknown})[1] == []
         assert filter_children({"parents": f"{unknown},{child.parent.public_id}"})[1] == [child]

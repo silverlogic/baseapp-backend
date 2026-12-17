@@ -3,16 +3,17 @@ from typing import Any
 
 import django_filters
 from django import forms
+from django.core.exceptions import FieldDoesNotExist
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import models
 from django.utils.translation import gettext_lazy as _
+from django_filters.constants import EMPTY_VALUES
 from django_filters.widgets import QueryArrayWidget
 
 from baseapp_core.hashids.strategies import (
     drf_get_pk_from_public_id_or_pk,
-    drf_get_pk_from_public_id_using_strategy,
     should_use_public_id,
 )
-from baseapp_core.hashids.strategies.interfaces import DRFResolverStrategy
 from baseapp_core.hashids.utils import is_uuid4
 
 
@@ -29,9 +30,10 @@ NO_MATCH = _NoMatch()
 class PublicIdFormField(forms.Field):
     """Form field that cleans a public id (or, while allowed, an integer pk) of `model` to its pk.
 
-    An id of another model, or a pk while pk lookups are disallowed, is a validation error. A
-    public id that maps to no row cleans to `NO_MATCH`, so the filter answers an empty list just
-    as it does for a row outside the queryset, and does not tell whether that id exists.
+    A malformed value, or a pk while pk lookups are disallowed, is a validation error. A public id
+    that maps to no `model` row, whether it is unknown or belongs to another model, cleans to
+    `NO_MATCH`, so the filter answers an empty list just as it does for a row outside the
+    queryset, and does not tell whether that id exists.
     """
 
     default_error_messages = {
@@ -46,18 +48,20 @@ class PublicIdFormField(forms.Field):
         super().__init__(**kwargs)
 
     def resolve(self, value: Any) -> Any:
-        if is_uuid4(value) and should_use_public_id(self.model):
-            try:
-                pk = drf_get_pk_from_public_id_using_strategy(value, expected_model=self.model)
-            except DRFResolverStrategy.NoInstanceFound:
-                raise forms.ValidationError(self.error_messages["invalid"], code="invalid")
-            return NO_MATCH if pk is None else pk
         pk = drf_get_pk_from_public_id_or_pk(
             value, self.model, allow_pk_lookup=self.allow_pk_lookup
         )
         if pk is None:
+            if is_uuid4(value):
+                return NO_MATCH
             raise forms.ValidationError(self.error_messages["invalid"], code="invalid")
-        return pk
+        if should_use_public_id(self.model):
+            return pk
+        try:
+            # A raw pk, not checked yet: the lookup would raise on a malformed one.
+            return self.model._meta.pk.to_python(pk)
+        except (DjangoValidationError, TypeError, ValueError):
+            raise forms.ValidationError(self.error_messages["invalid"], code="invalid")
 
     def to_python(self, value: Any) -> Any:
         if value in self.empty_values:
@@ -92,12 +96,38 @@ class _PublicIdFilterMixin:
         for its pk)."""
         if self.target_model is not None:
             return self.target_model
-        current = self.model
-        for name in self.field_name.split("__"):
-            field = current._meta.get_field(name)
-            if field.is_relation:
-                current = field.related_model
-        return current
+        return self._resolve_field_name(self.model)[0]
+
+    def _resolve_field_name(self, model_cls: type[models.Model]) -> tuple[type[models.Model], bool]:
+        """The model `field_name` ends on, starting at `model_cls`, and whether it ends on a
+        relation to that model."""
+        names = self.field_name.split("__")
+        for index, name in enumerate(names):
+            if name == "pk" and index == len(names) - 1:
+                # The pk of the current model, even when that pk is itself a relation.
+                return model_cls, False
+            field = model_cls._meta.pk if name == "pk" else model_cls._meta.get_field(name)
+            if not field.is_relation:
+                return model_cls, False
+            model_cls = field.related_model
+        return model_cls, True
+
+    def get_pk_path(self, model_cls: type[models.Model]) -> str:
+        """The lookup path from `model_cls` to the pk to filter on. A relation is followed to the
+        related row's pk, which a foreign key with `to_field` does not store."""
+        try:
+            _, ends_on_relation = self._resolve_field_name(model_cls)
+        except FieldDoesNotExist:
+            # `field_name` is an annotation, which needs an explicit `model=`.
+            return self.field_name
+        return f"{self.field_name}__pk" if ends_on_relation else self.field_name
+
+    def filter(self, qs: models.QuerySet, value: Any) -> models.QuerySet:
+        if value in EMPTY_VALUES:
+            return qs
+        if self.distinct:
+            qs = qs.distinct()
+        return self.get_method(qs)(**{f"{self.get_pk_path(qs.model)}__{self.lookup_expr}": value})
 
     @property
     def field(self) -> forms.Field:
@@ -115,9 +145,9 @@ class PublicIdFilter(_PublicIdFilterMixin, django_filters.Filter):
 
     `PublicIdFilter(field_name="author")` takes `?author=<public id>` and filters on the author's
     pk. The model is inferred from `field_name` on the FilterSet's model, or given with `model=`.
-    An id of another model gives a 400, and an unknown public id matches nothing. Integer pks
-    are accepted while `allow_pk_lookup` is true (default: `BASEAPP_PUBLIC_ID_ALLOW_PK_LOOKUP`),
-    and always for models without public ids.
+    A malformed id gives a 400, and an unknown public id or another model's matches nothing.
+    Integer pks are accepted while `allow_pk_lookup` is true (default:
+    `BASEAPP_PUBLIC_ID_ALLOW_PK_LOOKUP`), and always for models without public ids.
     """
 
     field_class = PublicIdFormField
