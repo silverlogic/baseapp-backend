@@ -1,3 +1,5 @@
+import uuid
+
 from django.db import models
 
 from baseapp_cloudflare_stream_field import CloudflareStreamField
@@ -58,3 +60,23 @@ class DummyPublicIdChildModel(DocumentIdMixin, models.Model):
         related_name="public_id_children",
     )
     tags = models.ManyToManyField(DummyPublicIdModel, blank=True, related_name="tagged_children")
+
+
+# Used for testing public ids across a foreign key that stores another column than the pk.
+class DummyPublicIdCodeModel(DocumentIdMixin, models.Model):
+    code = models.IntegerField(unique=True)
+
+
+class DummyToFieldChildModel(models.Model):
+    parent = models.ForeignKey(
+        DummyPublicIdCodeModel,
+        to_field="code",
+        on_delete=models.CASCADE,
+        related_name="to_field_children",
+    )
+
+
+# Used for testing that a UUID primary key is not mistaken for a public id.
+class DummyUUIDModel(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=100)
