@@ -16,6 +16,17 @@ def _is_comments_enabled(obj) -> bool:
     return False
 
 
+def _is_comment_author(user_obj, comment) -> bool:
+    """Whether `user_obj` wrote `comment`, or it was posted as the profile they are acting as."""
+    if comment.user_id is not None and comment.user_id == user_obj.id:
+        return True
+    current_profile = getattr(user_obj, "current_profile", None)
+    profile_id = getattr(comment, "profile_id", None)
+    return (
+        current_profile is not None and profile_id is not None and profile_id == current_profile.pk
+    )
+
+
 class CommentsPermissionsBackend(BaseBackend):
     def has_perm(self, user_obj, perm, obj=None) -> bool | None:
         if perm in [f"{app_label}.add_comment", f"{app_label}.reply_comment"]:
@@ -44,6 +55,14 @@ class CommentsPermissionsBackend(BaseBackend):
 
                     # Anyone with permission can change and delete any comment
                     return user_obj.has_perm(perm)
+
+        if perm == f"{app_label}.report_comment" and isinstance(obj, Comment):
+            # Anyone signed in can report a comment, except their own
+            return (
+                apps.is_installed("baseapp_reports")
+                and user_obj.is_authenticated
+                and not _is_comment_author(user_obj, obj)
+            )
 
         if perm == f"{app_label}.pin_comment" and obj is not None:
             # Anyone with permission can pin any comment

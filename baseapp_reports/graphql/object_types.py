@@ -13,6 +13,7 @@ from baseapp_core.plugins import shared_services
 
 from ..models import default_reports_count
 from ..permissions import VIEW_REPORT_PERMISSION
+from ..services import MY_REPORT_ID_ANNOTATION
 from .filters import ReportTypeFilter
 
 if TYPE_CHECKING:
@@ -23,13 +24,16 @@ ReportType = swapper.load_model("baseapp_reports", "ReportType")
 
 
 class BaseReportTypeObjectType:
+    # `label` is a TranslatedField, not a model field: resolve it in the request language
+    # (`Accept-Language`), falling back to the first language in `settings.LANGUAGES`.
+    label = graphene.String(required=True)
+
     class Meta:
         interfaces = (RelayNode,)
         model = ReportType
         fields = (
             "id",
             "key",
-            "label",
             "content_types",
             "sub_types",
             "parent_type",
@@ -66,13 +70,44 @@ class ReportsInterface(graphene.Interface):
         ).order_by("-created")
 
     def resolve_my_report(self, info, **kwargs) -> "Model | None":
-        if info.context.user.is_authenticated:
-            target_content_type = ContentType.objects.get_for_model(self)
-            return Report.objects.filter(
-                target_document__content_type=target_content_type,
-                target_document__object_id=self.pk,
-                user=info.context.user,
-            ).first()
+        user = info.context.user
+        if not user.is_authenticated:
+            return None
+        target_content_type = ContentType.objects.get_for_model(self)
+        if hasattr(self, MY_REPORT_ID_ANNOTATION):
+            # The list annotated whether the user reported this row: skip the query when
+            # they didn't, and load the ones they did in one query for the whole request.
+            if getattr(self, MY_REPORT_ID_ANNOTATION) is None:
+                return None
+            return _my_reports_by_object_id(info, target_content_type).get(self.pk)
+        return Report.objects.filter(
+            target_document__content_type=target_content_type,
+            target_document__object_id=self.pk,
+            user=user,
+        ).first()
+
+
+def _my_reports_by_object_id(info, content_type: ContentType) -> "dict[int, Model]":
+    """The current user's reports on `content_type` targets, keyed by target pk, cached
+    on the request. A user has at most one report per target (`unique_together`)."""
+    cache = info.context.__dict__.setdefault("_baseapp_my_reports_by_object_id", {})
+    key = (info.context.user.pk, content_type.pk)
+    if key not in cache:
+        from baseapp_core.hashids.strategies import (
+            get_hashids_strategy_from_instance_or_cls,
+        )
+
+        # Annotate the relay id too, or `myReport { id }` looks it up once per report.
+        strategy = get_hashids_strategy_from_instance_or_cls(Report)
+        reports = (
+            Report.objects.filter(
+                user=info.context.user, target_document__content_type=content_type
+            )
+            .select_related("target_document")
+            .annotate(**strategy.queryset_annotator.get_annotations(Report))
+        )
+        cache[key] = {report.target_document.object_id: report for report in reports}
+    return cache[key]
 
 
 class BaseReportObjectType:

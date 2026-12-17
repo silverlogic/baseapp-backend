@@ -34,11 +34,11 @@ class PresignedUploadViewSet(viewsets.GenericViewSet):
     permission_classes = [AllowAny]  # Authentication via signed token
     authentication_classes = []  # No authentication classes
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.upload_service = UploadService()
 
-    def perform_authentication(self, request):
+    def perform_authentication(self, request) -> None:
         """
         Skip DRF's authentication process entirely.
         Authentication is handled via signed tokens in the URL.
@@ -46,7 +46,7 @@ class PresignedUploadViewSet(viewsets.GenericViewSet):
         pass
 
     @action(detail=True, methods=["put"], url_path="upload-part/(?P<part_number>[0-9]+)")
-    def upload_part(self, request, pk=None, part_number=None):
+    def upload_part(self, request, pk=None, part_number=None) -> Response:
         """
         Upload a single part using a presigned URL.
 

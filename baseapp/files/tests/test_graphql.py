@@ -67,7 +67,7 @@ COMMENT_FILES_FULL_QUERY = """
 """
 
 
-def test_comment_files_interface(graphql_client):
+def test_comment_files_interface(graphql_client) -> None:
     comment = CommentFactory()
     comment_content_type = ContentType.objects.get_for_model(comment)
     comment_document_id, _ = DocumentId.objects.get_or_create(
@@ -87,7 +87,7 @@ def test_comment_files_interface(graphql_client):
     assert edges[0]["node"]["id"] == file.relay_id
 
 
-def test_comment_files_count_interface(graphql_client):
+def test_comment_files_count_interface(graphql_client) -> None:
     comment = CommentFactory()
     comment_content_type = ContentType.objects.get_for_model(comment)
     comment_document_id, _ = DocumentId.objects.get_or_create(
@@ -113,7 +113,7 @@ def test_comment_files_count_interface(graphql_client):
     assert files_count["image/jpeg"] == 1
 
 
-def test_comment_files_count_interface_empty(graphql_client):
+def test_comment_files_count_interface_empty(graphql_client) -> None:
     comment = CommentFactory()
 
     response = graphql_client(COMMENT_FILES_COUNT_QUERY, variables={"id": comment.relay_id})
@@ -123,7 +123,7 @@ def test_comment_files_count_interface_empty(graphql_client):
     assert files_count["total"] == 0
 
 
-def test_comment_is_files_enabled_interface(graphql_client):
+def test_comment_is_files_enabled_interface(graphql_client) -> None:
     comment = CommentFactory()
 
     response = graphql_client(COMMENT_IS_FILES_ENABLED_QUERY, variables={"id": comment.relay_id})
@@ -133,7 +133,7 @@ def test_comment_is_files_enabled_interface(graphql_client):
     assert is_files_enabled is True
 
 
-def test_comment_is_files_enabled_interface_disabled(graphql_client):
+def test_comment_is_files_enabled_interface_disabled(graphql_client) -> None:
     comment = CommentFactory()
     file_target = comment.get_file_target()
     file_target.is_files_enabled = False
@@ -146,7 +146,7 @@ def test_comment_is_files_enabled_interface_disabled(graphql_client):
     assert is_files_enabled is False
 
 
-def test_comment_files_full_interface(graphql_client):
+def test_comment_files_full_interface(graphql_client) -> None:
     comment = CommentFactory()
     comment_content_type = ContentType.objects.get_for_model(comment)
     comment_document_id, _ = DocumentId.objects.get_or_create(
@@ -170,7 +170,7 @@ def test_comment_files_full_interface(graphql_client):
     assert data["files"]["edges"][0]["node"]["id"] == file.relay_id
 
 
-def test_comment_files_interface_multiple_files(graphql_client):
+def test_comment_files_interface_multiple_files(graphql_client) -> None:
     comment = CommentFactory()
     comment_content_type = ContentType.objects.get_for_model(comment)
     comment_document_id, _ = DocumentId.objects.get_or_create(
@@ -238,7 +238,7 @@ FILE_ATTACH_TO_TARGET_MUTATION = """
 """
 
 
-def test_file_attach_to_target_success(graphql_user_client, django_user_client):
+def test_file_attach_to_target_success(graphql_user_client, django_user_client) -> None:
     user = django_user_client.user
     comment = CommentFactory(user=user)
 
@@ -287,7 +287,7 @@ def test_file_attach_to_target_success(graphql_user_client, django_user_client):
     assert file2.parent == comment_doc_id
 
 
-def test_file_attach_to_target_single_file(graphql_user_client, django_user_client):
+def test_file_attach_to_target_single_file(graphql_user_client, django_user_client) -> None:
     user = django_user_client.user
     comment = CommentFactory(user=user)
 
@@ -312,7 +312,9 @@ def test_file_attach_to_target_single_file(graphql_user_client, django_user_clie
     assert data["target"]["filesCount"]["total"] == 1
 
 
-def test_file_attach_to_target_rejects_non_file_relay_id(graphql_user_client, django_user_client):
+def test_file_attach_to_target_rejects_non_file_relay_id(
+    graphql_user_client, django_user_client
+) -> None:
     """Passing a non-File relay id (e.g. a Comment) is rejected as not_found
     rather than crashing on the permission check / parent assignment."""
     user = django_user_client.user
@@ -332,7 +334,9 @@ def test_file_attach_to_target_rejects_non_file_relay_id(graphql_user_client, dj
     assert content["errors"][0]["extensions"]["code"] == "not_found"
 
 
-def test_file_attach_to_target_rejects_non_fileable_target(graphql_user_client, django_user_client):
+def test_file_attach_to_target_rejects_non_fileable_target(
+    graphql_user_client, django_user_client
+) -> None:
     """A target that does not opt into files (not a FileableModel) is rejected
     with invalid_target instead of committing writes then erroring on the
     FilesInterface payload."""
@@ -363,7 +367,7 @@ def test_file_attach_to_target_rejects_non_fileable_target(graphql_user_client, 
     assert file.parent_id is None
 
 
-def test_file_attach_to_target_requires_authentication(graphql_client):
+def test_file_attach_to_target_requires_authentication(graphql_client) -> None:
     comment = CommentFactory()
     file = File.objects.create(file_name="test.txt")
 
@@ -380,7 +384,7 @@ def test_file_attach_to_target_requires_authentication(graphql_client):
     assert content["errors"][0]["extensions"]["code"] == "authentication_required"
 
 
-def test_file_attach_to_target_requires_ownership(graphql_user_client, django_user_client):
+def test_file_attach_to_target_requires_ownership(graphql_user_client, django_user_client) -> None:
     user = django_user_client.user
     comment = CommentFactory(user=user)
 
@@ -410,7 +414,7 @@ def test_file_attach_to_target_requires_ownership(graphql_user_client, django_us
 
 def test_file_attach_to_target_superuser_can_attach_any_file(
     graphql_user_client, django_user_client
-):
+) -> None:
     from django.contrib.auth import get_user_model
 
     User = get_user_model()
@@ -439,7 +443,7 @@ def test_file_attach_to_target_superuser_can_attach_any_file(
     assert len(content["data"]["fileAttachToTarget"]["attachedFiles"]) == 1
 
 
-def test_file_attach_to_target_files_disabled(graphql_user_client, django_user_client):
+def test_file_attach_to_target_files_disabled(graphql_user_client, django_user_client) -> None:
     user = django_user_client.user
     comment = CommentFactory(user=user)
     file_target = comment.get_file_target()
@@ -467,7 +471,7 @@ def test_file_attach_to_target_files_disabled(graphql_user_client, django_user_c
     assert file.parent_id is None
 
 
-def test_file_attach_to_target_already_attached(graphql_user_client, django_user_client):
+def test_file_attach_to_target_already_attached(graphql_user_client, django_user_client) -> None:
     user = django_user_client.user
     comment1 = CommentFactory(user=user)
     comment2 = CommentFactory(user=user)
@@ -500,7 +504,7 @@ def test_file_attach_to_target_already_attached(graphql_user_client, django_user
     assert content["errors"][0]["extensions"]["code"] == "already_attached"
 
 
-def test_file_attach_to_target_empty_list(graphql_user_client, django_user_client):
+def test_file_attach_to_target_empty_list(graphql_user_client, django_user_client) -> None:
     user = django_user_client.user
     comment = CommentFactory(user=user)
 
@@ -517,7 +521,7 @@ def test_file_attach_to_target_empty_list(graphql_user_client, django_user_clien
     assert content["errors"][0]["extensions"]["code"] == "invalid_input"
 
 
-def test_file_attach_to_target_invalid_file_id(graphql_user_client, django_user_client):
+def test_file_attach_to_target_invalid_file_id(graphql_user_client, django_user_client) -> None:
     user = django_user_client.user
     comment = CommentFactory(user=user)
 
@@ -554,7 +558,7 @@ FILE_DELETE_MUTATION = """
 """
 
 
-def test_anon_cant_delete_file(graphql_client, django_user_client):
+def test_anon_cant_delete_file(graphql_client, django_user_client) -> None:
     user = django_user_client.user
     file = File.objects.create(
         file_name="test.txt",
@@ -571,7 +575,7 @@ def test_anon_cant_delete_file(graphql_client, django_user_client):
     assert File.objects.count() == 1
 
 
-def test_user_cant_delete_any_file(graphql_user_client, django_user_client):
+def test_user_cant_delete_any_file(graphql_user_client, django_user_client) -> None:
     from django.contrib.auth import get_user_model
 
     User = get_user_model()
@@ -592,7 +596,7 @@ def test_user_cant_delete_any_file(graphql_user_client, django_user_client):
     assert File.objects.count() == 1
 
 
-def test_owner_can_delete_file(django_user_client, graphql_user_client):
+def test_owner_can_delete_file(django_user_client, graphql_user_client) -> None:
     user = django_user_client.user
     file = File.objects.create(
         file_name="test.txt",
@@ -609,7 +613,7 @@ def test_owner_can_delete_file(django_user_client, graphql_user_client):
     assert File.objects.count() == 0
 
 
-def test_superuser_can_delete_file(django_user_client, graphql_user_client):
+def test_superuser_can_delete_file(django_user_client, graphql_user_client) -> None:
     from django.contrib.auth import get_user_model
 
     User = get_user_model()
@@ -633,7 +637,7 @@ def test_superuser_can_delete_file(django_user_client, graphql_user_client):
     assert File.objects.count() == 0
 
 
-def test_user_with_permission_can_delete_file(django_user_client, graphql_user_client):
+def test_user_with_permission_can_delete_file(django_user_client, graphql_user_client) -> None:
     from django.contrib.auth import get_user_model
     from django.contrib.auth.models import Permission
 
@@ -659,7 +663,7 @@ def test_user_with_permission_can_delete_file(django_user_client, graphql_user_c
     assert File.objects.count() == 0
 
 
-def test_update_files_count_after_delete_file(django_user_client, graphql_user_client):
+def test_update_files_count_after_delete_file(django_user_client, graphql_user_client) -> None:
     user = django_user_client.user
     comment = CommentFactory(user=user)
     comment_content_type = ContentType.objects.get_for_model(comment)
@@ -717,7 +721,7 @@ FILE_NODE_QUERY = """
 """
 
 
-def test_my_files_includes_own_files(graphql_user_client, django_user_client):
+def test_my_files_includes_own_files(graphql_user_client, django_user_client) -> None:
     own_file = File.objects.create(
         file_name="mine.txt",
         upload_status=File.UploadStatus.COMPLETED,
@@ -734,7 +738,7 @@ def test_my_files_includes_own_files(graphql_user_client, django_user_client):
     assert edges[0]["node"]["fileName"] == "mine.txt"
 
 
-def test_my_files_excludes_other_users_files(graphql_user_client, django_user_client):
+def test_my_files_excludes_other_users_files(graphql_user_client, django_user_client) -> None:
     """myFiles is scoped to the authenticated user — other users' files must
     never be returned."""
     from django.contrib.auth import get_user_model
@@ -762,7 +766,7 @@ def test_my_files_excludes_other_users_files(graphql_user_client, django_user_cl
     assert edges[0]["node"]["id"] == own_file.relay_id
 
 
-def test_my_files_no_parent_filter(graphql_user_client, django_user_client):
+def test_my_files_no_parent_filter(graphql_user_client, django_user_client) -> None:
     user = django_user_client.user
     comment = CommentFactory(user=user)
     comment_content_type = ContentType.objects.get_for_model(comment)
@@ -792,7 +796,7 @@ def test_my_files_no_parent_filter(graphql_user_client, django_user_client):
     assert edges[0]["node"]["id"] == standalone.relay_id
 
 
-def test_my_files_empty_for_anonymous(graphql_client, django_user_client):
+def test_my_files_empty_for_anonymous(graphql_client, django_user_client) -> None:
     """Anonymous visitors must not be able to list any files via myFiles."""
     File.objects.create(
         file_name="mine.txt",
@@ -808,7 +812,7 @@ def test_my_files_empty_for_anonymous(graphql_client, django_user_client):
     assert len(edges) == 0
 
 
-def test_file_node_query_returns_file_for_owner(graphql_user_client, django_user_client):
+def test_file_node_query_returns_file_for_owner(graphql_user_client, django_user_client) -> None:
     file = File.objects.create(
         file_name="mine.txt",
         upload_status=File.UploadStatus.COMPLETED,

@@ -8,6 +8,7 @@ from django.db.models import Count, OuterRef, Subquery, Value
 from django.db.models.functions import Coalesce
 from django.utils.translation import gettext_lazy as _
 from model_utils.models import TimeStampedModel
+from translated_fields.utils import TranslatedFieldWithFallback
 
 from baseapp_core.graphql import RelayModel
 from baseapp_core.models import (
@@ -37,7 +38,9 @@ def default_reports_count_full() -> dict[str, int]:
 
 class AbstractReportType(DocumentIdMixin, RelayModel, TimeStampedModel):
     key = models.CharField(_("key"), max_length=255, unique=True)
-    label = models.CharField(_("label"), max_length=255)
+    # One column per entry in `settings.LANGUAGES` (`label_en`, `label_es`, ...). Only the
+    # first language is required; `label` reads the active language and falls back to it.
+    label = TranslatedFieldWithFallback(models.CharField(_("label"), max_length=255))
     content_types = models.ManyToManyField(
         ContentType,
         verbose_name=_("content types"),

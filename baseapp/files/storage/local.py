@@ -154,7 +154,7 @@ class LocalUploadHandler(BaseUploadHandler):
         # Return the relative path (FileField will handle this)
         return final_path
 
-    def abort_upload(self, file_obj, upload_id: str):
+    def abort_upload(self, file_obj, upload_id: str) -> None:
         """Cleanup temp files."""
         shutil.rmtree(self._temp_dir(upload_id), ignore_errors=True)
 

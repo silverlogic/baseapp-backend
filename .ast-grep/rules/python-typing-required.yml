@@ -1,6 +1,6 @@
 id: python-typing-required
 language: Python
-severity: warning
+severity: error
 message: "Functions and methods must have a return type annotation (use `-> None` when nothing is returned). See .claude/skills/backend-conventions/references/typing.md"
 ignores:
   - "**/migrations/**"
