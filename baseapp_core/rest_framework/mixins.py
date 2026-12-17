@@ -2,7 +2,6 @@ from typing import TYPE_CHECKING, Any, Optional, Type
 
 from django.core.exceptions import ImproperlyConfigured
 from django.db.models import QuerySet
-from django.db.models.query import ModelIterable
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import status
@@ -24,8 +23,9 @@ class PublicIdLookupMixin:
 
     - A public id of another model, or one that maps to nothing, answers 404.
     - An integer pk is still accepted while `allow_pk_lookup` is true. It defaults to the setting
-      `BASEAPP_PUBLIC_ID_ALLOW_PK_LOOKUP` (default True); when false, a pk lookup on a model that
-      uses public ids answers 404.
+      `BASEAPP_PUBLIC_ID_ALLOW_PK_LOOKUP` (default True); when false, anything but a public id
+      answers 404 on a model that uses public ids.
+    - A model without public ids is looked up by its own pk, which may be a UUID.
     - The detail route only matches an integer or a UUID4 (`PUBLIC_ID_LOOKUP_REGEX`); set
       `lookup_value_regex` on the viewset to look up by anything else.
     - Querysets are annotated with `mapped_public_id`, so serializing a list does not query the
@@ -47,15 +47,10 @@ class PublicIdLookupMixin:
     def filter_queryset(self, queryset: QuerySet) -> QuerySet:
         # Annotated here rather than in get_queryset() so it also applies when a viewset
         # overrides get_queryset() without calling super().
-        queryset = super().filter_queryset(queryset)
-        if (
-            self.annotate_mapped_public_id
-            and isinstance(queryset, QuerySet)
-            and queryset._iterable_class is ModelIterable
-            and not queryset.query.combinator
-        ):
-            from baseapp_core.hashids.strategies import annotate_public_ids
+        from baseapp_core.hashids.strategies import annotate_public_ids, can_annotate_public_ids
 
+        queryset = super().filter_queryset(queryset)
+        if self.annotate_mapped_public_id and can_annotate_public_ids(queryset):
             queryset = annotate_public_ids(queryset)
         return queryset
 
@@ -81,6 +76,20 @@ class PublicIdLookupMixin:
                 should_use_public_id,
             )
             from baseapp_core.hashids.strategies.interfaces import DRFResolverStrategy
+            from baseapp_core.hashids.utils import is_uuid4
+
+            if expected_model is not None:
+                if not should_use_public_id(expected_model):
+                    # The URL carries the model's own key, even when that key is a UUID.
+                    return super().get_object()
+                if not is_uuid4(lookup_val):
+                    is_pk_lookup = getattr(self, "lookup_field", "pk") in (
+                        "pk",
+                        expected_model._meta.pk.name,
+                    )
+                    if is_pk_lookup and not self.is_pk_lookup_allowed():
+                        raise Http404
+                    return super().get_object()
 
             try:
                 resolved = drf_get_pk_from_public_id_using_strategy(
@@ -97,15 +106,6 @@ class PublicIdLookupMixin:
                 # preserve DRF permission checks
                 self.check_object_permissions(self.request, obj)
                 return obj
-
-            if (
-                expected_model is not None
-                and getattr(self, "lookup_field", "pk") in ("pk", expected_model._meta.pk.name)
-                and str(lookup_val).isdigit()
-                and should_use_public_id(expected_model)
-                and not self.is_pk_lookup_allowed()
-            ):
-                raise Http404
         return super().get_object()
 
 

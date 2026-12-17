@@ -20,12 +20,16 @@ from baseapp_core.rest_framework.routers import DefaultRouter
 from testproject.testapp.models import (
     DummyLegacyModel,
     DummyPublicIdChildModel,
+    DummyPublicIdCodeModel,
     DummyPublicIdModel,
+    DummyUUIDModel,
 )
 from testproject.testapp.tests.factories import (
     DummyLegacyModelFactory,
     DummyPublicIdChildModelFactory,
+    DummyPublicIdCodeModelFactory,
     DummyPublicIdModelFactory,
+    DummyUUIDModelFactory,
 )
 
 pytestmark = pytest.mark.django_db
@@ -67,6 +71,25 @@ class DummyLegacyViewSet(PublicIdLookupMixin, viewsets.ReadOnlyModelViewSet):
     )
     permission_classes = []
     authentication_classes = []
+
+
+class DummyUUIDViewSet(PublicIdLookupMixin, viewsets.ReadOnlyModelViewSet):
+    queryset = DummyUUIDModel.objects.all()
+    serializer_class = type(
+        "DummyUUIDSerializer",
+        (serializers.ModelSerializer,),
+        {"Meta": type("Meta", (), {"model": DummyUUIDModel, "fields": ("id", "name")})},
+    )
+    permission_classes = []
+    authentication_classes = []
+
+
+class CodeSerializer(serializers.ModelSerializer):
+    id = PublicIdField()
+
+    class Meta:
+        model = DummyPublicIdCodeModel
+        fields = ("id", "code")
 
 
 class ChildSerializer(serializers.ModelSerializer):
@@ -143,6 +166,43 @@ class TestPublicIdLookupMixin:
         dummy = DummyPublicIdModelFactory()
         assert retrieve(DummyStrictViewSet, dummy.public_id).status_code == 200
         assert retrieve(DummyStrictViewSet, dummy.pk).status_code == 404
+
+    @pytest.mark.parametrize("template", ["{pk}", "+{pk}", " {pk}", "0{pk}"])
+    def test_every_spelling_of_the_pk_is_404_when_disabled(self, template: str) -> None:
+        dummy = DummyPublicIdModelFactory()
+        assert retrieve(DummyStrictViewSet, template.format(pk=dummy.pk)).status_code == 404
+
+    def test_int_converter_route_is_404_when_disabled(self) -> None:
+        # `<int:pk>` passes an int, not a string.
+        dummy = DummyPublicIdModelFactory()
+        request = factory.get("/")
+        allowed = DummyViewSet.as_view({"get": "retrieve"})
+        strict = DummyStrictViewSet.as_view({"get": "retrieve"})
+        assert allowed(request, pk=dummy.pk).status_code == 200
+        assert strict(request, pk=dummy.public_id).status_code == 200
+        assert strict(request, pk=dummy.pk).status_code == 404
+
+    def test_int_lookup_by_another_field_is_not_a_pk(self) -> None:
+        class CodeViewSet(DummyStrictViewSet):
+            queryset = DummyPublicIdCodeModel.objects.all()
+            serializer_class = CodeSerializer
+            lookup_field = "code"
+
+        parent = DummyPublicIdCodeModelFactory()
+        other = DummyPublicIdCodeModelFactory(code=parent.pk)
+        response = CodeViewSet.as_view({"get": "retrieve"})(factory.get("/"), code=other.code)
+        assert response.status_code == 200
+        assert response.data["id"] == str(other.public_id)
+
+    def test_oversized_pk_is_404(self) -> None:
+        assert retrieve(DummyViewSet, "9" * 5000).status_code == 404
+
+    def test_uuid_primary_key(self) -> None:
+        row = DummyUUIDModelFactory()
+        response = retrieve(DummyUUIDViewSet, row.pk)
+        assert response.status_code == 200
+        assert response.data["id"] == str(row.pk)
+        assert retrieve(DummyUUIDViewSet, uuid.uuid4()).status_code == 404
 
     @override_settings(BASEAPP_PUBLIC_ID_ALLOW_PK_LOOKUP=False)
     def test_models_without_public_ids_keep_pk_lookups(self) -> None:
