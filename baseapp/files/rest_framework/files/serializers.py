@@ -1,3 +1,5 @@
+import uuid
+
 import swapper
 from rest_framework import serializers
 
@@ -52,11 +54,11 @@ class FileSerializer(ModelSerializer):
             "parent_id",
         ]
 
-    def get_id(self, obj):
+    def get_id(self, obj) -> uuid.UUID | int | None:
         """Get public_id instead of primary key."""
         return obj.public_id
 
-    def get_url(self, obj):
+    def get_url(self, obj) -> str | None:
         """Get the file URL once the upload completed, for viewers allowed to see it
         (``view_file``; on private storage the URL is signed and expires)."""
         if obj.upload_status == "completed" and obj.file:
@@ -71,11 +73,11 @@ class FileSerializer(ModelSerializer):
             return url
         return None
 
-    def get_relay_id(self, obj):
+    def get_relay_id(self, obj) -> str:
         """Get GraphQL relay ID for the file."""
         return obj.relay_id
 
-    def get_parent_id(self, obj):
+    def get_parent_id(self, obj) -> uuid.UUID | None:
         """Get parent DocumentId public_id."""
         if obj.parent:
             return obj.parent.public_id

@@ -62,7 +62,7 @@ The `See ...` paths in rule messages point at the `backend-conventions` /
 
 | Rule | Severity | Convention |
 |---|---|---|
-| `python-typing-required` | warning | Every function/method has a return type annotation (typing.md) |
+| `python-typing-required` | error | Every function/method has a return type annotation (typing.md) |
 | `django-translation-no-module-level-eager-gettext` | error | Module-level strings must not be evaluated with eager `gettext` (translations.md) |
 | `django-translation-use-gettext-lazy` | error | `_` is always `gettext_lazy`; eager `gettext` only inside request-time bodies, imported by name (translations.md) |
 | `django-translation-model-fields-lazy` | error | `verbose_name` / `help_text` / `label` wrapped in `_()` (translations.md) |

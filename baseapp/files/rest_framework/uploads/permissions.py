@@ -14,7 +14,7 @@ class IsOwner(permissions.BasePermission):
     Uses has_perm for easy override at project level.
     """
 
-    def has_object_permission(self, request, view, obj):
+    def has_object_permission(self, request, view, obj) -> bool:
         return request.user.has_perm(f"{file_app_label}.view_{file_model_name}", obj)
 
 
@@ -26,7 +26,7 @@ class IsOwnerOrReadOnly(permissions.BasePermission):
     Uses has_perm for easy override at project level.
     """
 
-    def has_object_permission(self, request, view, obj):
+    def has_object_permission(self, request, view, obj) -> bool:
         # Read permissions - check view permission. This API manages the caller's own
         # files (its list is scoped the same way), so view_file alone, which also admits
         # everyone for public files, is not enough.

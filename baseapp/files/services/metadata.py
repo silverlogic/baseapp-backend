@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import swapper
 from django.apps import apps
 from django.db import models
 
 from baseapp_core.plugins import SharedServiceProvider
+
+if TYPE_CHECKING:
+    from ..models import AbstractFileTarget
 
 
 class FilesMetadataService(SharedServiceProvider):
@@ -21,7 +26,7 @@ class FilesMetadataService(SharedServiceProvider):
     def is_available(self) -> bool:
         return apps.is_installed("baseapp.files")
 
-    def _get_model(self):
+    def _get_model(self) -> type[AbstractFileTarget]:
         return swapper.load_model("baseapp_files", "FileTarget")
 
     def _default_counts(self) -> dict:
@@ -29,11 +34,11 @@ class FilesMetadataService(SharedServiceProvider):
 
         return default_files_count()
 
-    def get_file_target(self, obj):
+    def get_file_target(self, obj) -> AbstractFileTarget | None:
         """Return `FileTarget` for `obj`, or `None` if not found."""
         return self._get_model().get_for_object(obj)
 
-    def get_or_create_file_target(self, obj):
+    def get_or_create_file_target(self, obj) -> AbstractFileTarget | None:
         """Return or create `FileTarget` for `obj`."""
         from ..utils import get_or_create_file_target
 
