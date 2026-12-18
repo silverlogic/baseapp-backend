@@ -1,16 +1,20 @@
 """Protected downloads (``baseapp.files.downloads``): registry, endpoints, links, GraphQL, DRF, admin."""
 
+import importlib
+import os
 import uuid
 from types import SimpleNamespace
 from typing import Any, Callable, Iterator
 from unittest import mock
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import graphene
 import pytest
 import swapper
+from django.apps import apps
 from django.contrib import admin
 from django.contrib.auth.models import AnonymousUser
+from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured
 from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
@@ -20,6 +24,7 @@ from django.db import models
 from django.http import Http404
 from django.test import RequestFactory, override_settings
 from graphql_relay import to_global_id
+from query_optimizer import optimize
 from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied
 
@@ -29,15 +34,21 @@ from baseapp.files.downloads import (
     protected_file_downloaded,
     protected_files,
 )
+from baseapp.files.downloads import views as download_views
 from baseapp.files.downloads.admin import ProtectedFileAdminMixin
 from baseapp.files.downloads.checks import (
     check_protected_file_storage,
     check_protected_files,
 )
+from baseapp.files.downloads.exceptions import StorageUnavailable
 from baseapp.files.downloads.graphql import ProtectedFileField
 from baseapp.files.downloads.responses import safe_filename
 from baseapp.files.downloads.rest_framework import ProtectedFileSerializerField
-from baseapp.files.downloads.services import describe_protected_file
+from baseapp.files.downloads.services import (
+    describe_protected_file,
+    download_path,
+    file_version,
+)
 from baseapp.files.downloads.tickets import ProtectedDownloadTicket
 from baseapp.files.storage import (
     AliasStorage,
@@ -157,10 +168,10 @@ def error_code(content: dict[str, Any]) -> str:
 
 class TestRegistry:
     def test_defaults(self, register) -> None:
-        spec = protected_files.register(File, "file")
+        spec = protected_files.register(File, "file", permission=False)
         try:
             assert spec.key == KEY
-            assert spec.permission == f"{File._meta.app_label}.view_{File._meta.model_name}"
+            assert spec.permission is False
             assert spec.disposition == "attachment"
             assert spec.cache_control == "private, no-store"
             assert protected_files.get(KEY) is spec
@@ -170,6 +181,22 @@ class TestRegistry:
             assert protected_files.get_for(File, "name") is None
         finally:
             protected_files.unregister(KEY)
+        assert protected_files.get(KEY) is None
+
+    def test_only_fields(self, register) -> None:
+        with pytest.raises(ImproperlyConfigured):
+            register(only_fields="file_name")
+        assert register(only_fields=["file_name"]).only_fields == ("file_name",)
+        assert check_protected_files() == []
+        register(File, "file", key="bad-only", only_fields=("nope",))
+        assert [error.id for error in check_protected_files()] == ["baseapp_files.E013"]
+
+    def test_permission_is_required(self) -> None:
+        with pytest.raises(TypeError):
+            protected_files.register(File, "file")
+        for permission in (None, ""):
+            with pytest.raises(ImproperlyConfigured):
+                protected_files.register(File, "file", permission=permission)
         assert protected_files.get(KEY) is None
 
     def test_model_label(self, register) -> None:
@@ -636,7 +663,101 @@ class TestLinks:
         file_obj.file.save("other.pdf", ContentFile(b"new"), save=True)
         assert Client().get(path).status_code == status.HTTP_403_FORBIDDEN
 
-    def test_profile_is_rebound_while_usable(self, register) -> None:
+    def test_file_replaced_under_the_same_name(self, register) -> None:
+        spec = register()
+        owner = UserFactory()
+        file_obj = stored_file(owner)
+        name = file_obj.file.name
+        path = self.ticket_for(spec, file_obj, owner)
+        same_size = self.ticket_for(spec, file_obj, owner)
+        assert Client().get(path).status_code == status.HTTP_200_OK
+
+        files_storage.delete(name)
+        assert files_storage.save(name, ContentFile(b"replaced report")) == name
+        assert Client().get(path).status_code == status.HTTP_403_FORBIDDEN
+
+        path = self.ticket_for(spec, file_obj, owner)
+        stat = os.stat(files_storage.path(name))
+        os.utime(files_storage.path(name), (stat.st_atime, stat.st_mtime + 10))
+        assert Client().get(path).status_code == status.HTTP_403_FORBIDDEN  # same size, newer
+        assert Client().get(same_size).status_code == status.HTTP_403_FORBIDDEN
+
+    def test_link_to_a_file_gone_from_storage_serves_what_ensure_derives(self, register) -> None:
+        spec = register(ensure=lambda obj: b"derived")
+        owner = UserFactory()
+        file_obj = stored_file(owner)
+        path = self.ticket_for(spec, file_obj, owner)
+        files_storage.delete(file_obj.file.name)
+        response = Client().get(path)
+        assert response.status_code == status.HTTP_200_OK
+        assert body(response) == b"derived"
+
+    def test_link_to_a_file_ensure_rebuilt_under_the_same_name(self, register) -> None:
+        def ensure(obj: Any) -> Any:
+            files_storage.save(obj.file.name, ContentFile(b"rebuilt"))
+            return obj.file
+
+        spec = register(ensure=ensure)
+        owner = UserFactory()
+        file_obj = stored_file(owner)
+        name = file_obj.file.name
+        path = self.ticket_for(spec, file_obj, owner)
+        files_storage.delete(name)
+        # The rebuilt file has another version: the link is pinned to it while serving it.
+        assert body(Client().get(path)) == b"rebuilt"
+        assert body(Client().get(path)) == b"rebuilt"
+
+        files_storage.delete(name)
+        assert files_storage.save(name, ContentFile(b"replaced later")) == name
+        assert Client().get(path).status_code == status.HTTP_403_FORBIDDEN
+
+        # Gone again: what ensure rebuilds then is what the link stands for.
+        files_storage.delete(name)
+        assert body(Client().get(path)) == b"rebuilt"
+        assert body(Client().get(path)) == b"rebuilt"
+
+    def test_link_minted_before_a_file_existed_is_pinned_to_the_first_one(self, register) -> None:
+        def ensure(obj: Any) -> Any:
+            obj.file.save("regenerated.pdf", ContentFile(b"fresh"), save=True)
+            return obj.file
+
+        spec = register(ensure=ensure)
+        owner = UserFactory()
+        file_obj = File.objects.create(file_name="draft.pdf", created_by=owner)
+        path = self.ticket_for(spec, file_obj, owner)
+        assert body(Client().get(path)) == b"fresh"  # ensure saves it: the link is pinned to it
+        assert body(Client().get(path)) == b"fresh"
+
+        file_obj.refresh_from_db()
+        name = file_obj.file.name
+        files_storage.delete(name)
+        files_storage.save(name, ContentFile(b"replaced later"))
+        assert Client().get(path).status_code == status.HTTP_403_FORBIDDEN
+
+        # A file stored between minting and the first use pins the link the same way.
+        other = File.objects.create(file_name="draft.pdf", created_by=owner)
+        path = self.ticket_for(spec, other, owner)
+        other.file.save("uploaded.pdf", ContentFile(b"uploaded"), save=True)
+        assert body(Client().get(path)) == b"uploaded"
+        other.file.save("uploaded-again.pdf", ContentFile(b"again"), save=True)
+        assert Client().get(path).status_code == status.HTTP_403_FORBIDDEN
+
+    def test_file_version(self, register) -> None:
+        file_obj = stored_file(UserFactory())
+        field_file = file_obj.file
+        version = file_version(field_file)
+        assert version.startswith(f"{field_file.name}|{len(CONTENT)}|")
+        storage_class = type(get_wrapped_files_storage())
+        with mock.patch.object(storage_class, "size", side_effect=NotImplementedError):
+            with mock.patch.object(
+                storage_class, "get_modified_time", side_effect=NotImplementedError
+            ):
+                assert file_version(field_file) == field_file.name
+        with mock.patch.object(storage_class, "size", side_effect=PermissionError("detail")):
+            with pytest.raises(StorageUnavailable):
+                file_version(field_file)
+
+    def test_profile_is_rebound_while_usable_and_stale_after(self, register) -> None:
         seen = []
         spec = register(check=lambda user, obj: seen.append(user.current_profile))
         owner = UserFactory()
@@ -645,10 +766,16 @@ class TestLinks:
         foreign = ProfileFactory()
 
         owner.current_profile = own
-        assert Client().get(self.ticket_for(spec, file_obj, owner)).status_code == 200
+        path = self.ticket_for(spec, file_obj, owner)
+        assert Client().get(path).status_code == 200
         owner.current_profile = foreign  # not (or no longer) usable by the owner
-        assert Client().get(self.ticket_for(spec, file_obj, owner)).status_code == 200
-        assert seen == [own, None]
+        response = Client().get(self.ticket_for(spec, file_obj, owner))
+        assert response.status_code == status.HTTP_403_FORBIDDEN  # no fallback to the account
+        assert response.json()["detail"] == "This download link is no longer valid."
+        assert seen == [own]
+        own.delete()
+        assert Client().get(path).status_code == status.HTTP_403_FORBIDDEN
+        assert len(seen) == 1
 
     def test_user_check_hook(self, register) -> None:
         spec = register()
@@ -938,6 +1065,286 @@ class TestAdminMixin:
         finally:
             field.storage = original
         assert model_admin.is_private_storage(AliasStorage("default")) is False
+
+
+class TestAdminLayouts:
+    """A private field named in the admin's own layout shows as its link, never its URL."""
+
+    def request(self) -> Any:
+        request = RequestFactory().get("/")
+        request.user = UserFactory(is_superuser=True, is_staff=True)
+        return request
+
+    def render_change(self, file_obj: Any, **attrs: Any) -> str:
+        admin_class = type("FileLayoutAdmin", (ProtectedFileAdminMixin, admin.ModelAdmin), attrs)
+        response = admin_class(File, admin.site).change_view(self.request(), str(file_obj.pk))
+        response.render()
+        assert response.status_code == status.HTTP_200_OK
+        return response.content.decode()
+
+    @pytest.mark.parametrize(
+        "attrs",
+        [
+            {"fieldsets": [(None, {"fields": ("file_name", "file")})]},
+            {"fieldsets": [(None, {"fields": (("file_name", "file"),)})]},
+            {"fields": ("file_name", "file")},
+            {"fields": (("file_name", "file"),)},
+            {"fields": ("file",)},
+            {"fields": ("file_name", "file"), "readonly_fields": ("file",)},
+            {"fieldsets": [(None, {"fields": ("file", "file_link")})]},
+        ],
+    )
+    def test_listed_field_shows_as_its_link(self, register, attrs) -> None:
+        register()
+        file_obj = stored_file(UserFactory())
+        html = self.render_change(file_obj, **attrs)
+        assert html.count(f'href="/v1/files/protected/{KEY}/{file_obj.pk}"') == 1
+        assert file_obj.file.url not in html
+        assert 'type="file"' not in html
+
+    def test_layout_methods(self, register) -> None:
+        register()
+        admin_class = type(
+            "FileLayoutAdmin",
+            (ProtectedFileAdminMixin, admin.ModelAdmin),
+            {
+                "fieldsets": [("Main", {"fields": (("file_name", "file"),), "classes": ["x"]})],
+                "readonly_fields": ("file", "file_name"),
+                "list_display": ("id", "file", "file_name"),
+            },
+        )
+        model_admin = admin_class(File, admin.site)
+        request = self.request()
+        assert model_admin.get_fieldsets(request) == [
+            ("Main", {"fields": [("file_name", "file_link")], "classes": ["x"]})
+        ]
+        assert model_admin.get_readonly_fields(request) == ["file_link", "file_name"]
+        assert model_admin.get_list_display(request) == ["id", "file_link", "file_name"]
+        assert admin_class.fieldsets[0][1]["fields"] == (("file_name", "file"),)  # not mutated
+
+
+class TestReviewFixes:
+    def test_accept_header_naming_the_type_gets_the_file(self, register) -> None:
+        spec = register()
+        owner = UserFactory()
+        file_obj = stored_file(owner)
+        headers = {"HTTP_ACCEPT": "application/pdf"}
+
+        response = jwt_client(owner).get(f"/v1/files/protected/{KEY}/{file_obj.pk}", **headers)
+        assert response.status_code == status.HTTP_200_OK
+        assert body(response) == CONTENT
+        ticket = ProtectedDownloadTicket.mint(spec, file_obj, owner)
+        response = Client().get(f"/v1/files/protected/t/{ticket}", **headers)
+        assert response.status_code == status.HTTP_200_OK
+        missing = jwt_client(owner).get(f"/v1/files/protected/{KEY}/999999", **headers)
+        assert missing.status_code == status.HTTP_404_NOT_FOUND
+        assert missing["Content-Type"] == "application/json"
+
+    @pytest.mark.parametrize(
+        "case", ["plain", "filename_reads_a_column", "public_id_without_id_selected"]
+    )
+    def test_graphql_field_adds_no_query_per_row(
+        self, register, django_assert_num_queries, case
+    ) -> None:
+        query = "{ files { id protectedPdf { objectId fileName } } }"
+        if case == "plain":
+            register(permission=False)
+        elif case == "filename_reads_a_column":  # the README's invoice example
+            register(
+                permission=False,
+                filename=lambda obj: f"{obj.file_name}.download",
+                only_fields=("file_name",),
+            )
+            query = "{ files { protectedPdf { objectId fileName } } }"
+        else:
+            register(permission=False, lookup_field="public_id")
+            query = "{ files { protectedPdf { key objectId } } }"
+        owner = UserFactory()
+        objs = [stored_file(owner, name=f"report-{index}.pdf") for index in range(5)]
+        pks = [obj.pk for obj in objs]
+
+        class OptimizedFileHolder(DjangoObjectType):
+            # Named apart from the model field, which the optimizer would select by name.
+            protected_pdf = ProtectedFileField("file")
+
+            class Meta:
+                model = File
+                fields = ("id",)
+                skip_registry = True
+
+        class Query(graphene.ObjectType):
+            files = graphene.List(OptimizedFileHolder)
+
+            def resolve_files(root: Any, info: Any) -> Any:
+                return optimize(File.objects.filter(pk__in=pks).order_by("pk"), info)
+
+        request = RequestFactory().get("/")
+        request.user = owner
+        schema = graphene.Schema(query=Query)
+        ContentType.objects.get_for_model(File)  # cached for the rest of the test
+        with django_assert_num_queries(1):
+            result = schema.execute(query, context_value=request)
+        assert result.errors is None
+        described = [item["protectedPdf"] for item in result.data["files"]]
+        if case == "plain":
+            assert [item["fileName"] for item in described] == [obj.file_name for obj in objs]
+        elif case == "filename_reads_a_column":
+            assert [item["fileName"] for item in described] == [
+                f"report-{index}.pdf.download" for index in range(5)
+            ]
+        else:
+            assert [item["objectId"] for item in described] == [str(obj.public_id) for obj in objs]
+
+    def test_link_to_a_file_missing_from_storage(self, register) -> None:
+        spec = register()
+        owner = UserFactory()
+        file_obj = stored_file(owner)
+        files_storage.delete(file_obj.file.name)
+
+        assert error_code(mint(owner, {"key": KEY, "objectId": str(file_obj.pk)})) == "not_found"
+        protected_files.unregister(spec.key)
+        register(ensure=lambda obj: b"rebuilt")
+        content = mint(owner, {"key": KEY, "objectId": str(file_obj.pk)})
+        assert body(Client().get(ticket_url_path(content))) == b"rebuilt"
+
+    def test_storage_errors_are_generic(self, register, caplog) -> None:
+        exceptions = pytest.importorskip("botocore.exceptions")
+        register()
+        owner = UserFactory()
+        file_obj = stored_file(owner)
+        denied = exceptions.ClientError(
+            {"Error": {"Code": "AccessDenied", "Message": "secret-aws-detail"}}, "HeadObject"
+        )
+        storage_class = type(get_wrapped_files_storage())
+
+        with mock.patch.object(storage_class, "exists", side_effect=denied):
+            response = jwt_client(owner).get(f"/v1/files/protected/{KEY}/{file_obj.pk}")
+            content = mint(owner, {"key": KEY, "objectId": str(file_obj.pk)})
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert "secret-aws-detail" not in response.content.decode()
+        assert error_code(content) == "storage_unavailable"
+        assert "secret-aws-detail" not in str(content)
+        assert "secret-aws-detail" in caplog.text  # logged for the team
+
+        with mock.patch.object(storage_class, "open", side_effect=OSError("disk detail")):
+            response = jwt_client(owner).get(f"/v1/files/protected/{KEY}/{file_obj.pk}")
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert "disk detail" not in response.content.decode()
+
+    def test_lookup_values_with_url_characters(self, register) -> None:
+        spec = register(lookup_field="file_name")
+        owner = UserFactory()
+        file_obj = stored_file(owner, name="report.pdf")
+        File.objects.filter(pk=file_obj.pk).update(file_name="INV/2026/1?x#y.pdf")
+        file_obj.refresh_from_db()
+
+        path = download_path(spec, file_obj)
+        assert path == f"/v1/files/protected/{KEY}/{quote('INV/2026/1?x#y.pdf', safe='')}"
+        response = jwt_client(owner).get(path)
+        assert response.status_code == status.HTTP_200_OK
+        assert body(response) == CONTENT
+        model_admin = type("A", (ProtectedFileAdminMixin, admin.ModelAdmin), {})(File, admin.site)
+        assert f'href="{path}"' in model_admin.file_link(file_obj)
+
+    def test_relation_lookup_field_uses_the_related_key(self, register) -> None:
+        spec = register(lookup_field="created_by")
+        owner = UserFactory()
+        file_obj = stored_file(owner)
+
+        assert spec.get_lookup_value(file_obj) == str(owner.pk)
+        assert check_protected_files() == []
+        response = jwt_client(owner).get(download_path(spec, file_obj))
+        assert response.status_code == status.HTTP_200_OK
+        content = mint(owner, {"key": KEY, "objectId": str(owner.pk)})
+        assert content["data"]["protectedFileLink"]["file"]["objectId"] == str(owner.pk)
+        assert Client().get(ticket_url_path(content)).status_code == status.HTTP_200_OK
+
+    def test_description_respects_the_queryset(self, register) -> None:
+        def own_files(user: Any) -> Any:
+            if not user.is_authenticated:
+                return File.objects.none()
+            return File.objects.filter(created_by=user)
+
+        register(permission=False, queryset=own_files)
+        owner = UserFactory()
+        stranger = UserFactory()
+        file_obj = stored_file(owner, name="salary.pdf")
+        field = ProtectedFileField("file")
+
+        def graphql(user: Any) -> Any:
+            info = SimpleNamespace(context=SimpleNamespace(user=user))
+            return field.resolve_protected_file(file_obj, info)
+
+        class FileSerializer(serializers.ModelSerializer):
+            file = ProtectedFileSerializerField()
+
+            class Meta:
+                model = File
+                fields = ["id", "file"]
+
+        def rest(user: Any) -> Any:
+            return FileSerializer(file_obj, context={"request": SimpleNamespace(user=user)}).data
+
+        assert graphql(owner).file_name == "salary.pdf"
+        assert rest(owner)["file"]["file_name"] == "salary.pdf"
+        assert graphql(stranger) is None
+        assert rest(stranger)["file"] is None
+        assert FileSerializer(file_obj).data["file"] is None  # no request: anonymous
+
+    def test_user_check_runs_on_the_direct_url(self, register) -> None:
+        register()
+        owner = UserFactory()
+        file_obj = stored_file(owner)
+        url = f"/v1/files/protected/{KEY}/{file_obj.pk}"
+        calls = []
+
+        def deny(user: Any, request: Any) -> bool:
+            calls.append(user)
+            return False
+
+        with override_settings(BASEAPP_FILES_DOWNLOAD_TICKET_USER_CHECK=deny):
+            response = jwt_client(owner).get(url)
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert calls == [owner]
+        with override_settings(
+            BASEAPP_FILES_DOWNLOAD_TICKET_USER_CHECK=f"{__name__}.allow_all",
+        ):
+            assert jwt_client(owner).get(url).status_code == status.HTTP_200_OK
+
+    def test_uuid_keys_serialize_in_tickets(self, register) -> None:
+        spec = register()
+        file_obj = stored_file(UserFactory())
+        user_pk, profile_pk = uuid.uuid4(), uuid.uuid4()
+        user = SimpleNamespace(
+            pk=user_pk,
+            is_authenticated=True,
+            get_session_auth_hash=lambda: "hash",
+            current_profile=SimpleNamespace(pk=profile_pk),
+        )
+        payload = ProtectedDownloadTicket.load(ProtectedDownloadTicket.mint(spec, file_obj, user))
+        assert (payload["u"], payload["p"]) == (str(user_pk), str(profile_pk))
+
+    def test_views_load_without_profiles(self, register) -> None:
+        spec = register()
+        owner = UserFactory()
+        file_obj = stored_file(owner)
+        owner.current_profile = ProfileFactory(owner=owner)
+        payload = ProtectedDownloadTicket.load(ProtectedDownloadTicket.mint(spec, file_obj, owner))
+        is_installed = apps.is_installed
+
+        def without_profiles(name: str) -> bool:
+            return name != "baseapp_profiles" and is_installed(name)
+
+        try:
+            with mock.patch.object(apps, "is_installed", side_effect=without_profiles):
+                views = importlib.reload(download_views)
+            assert views.PROFILES_INSTALLED is False
+            assert views.CurrentProfileMixin.__module__ == views.__name__
+            user = views.ProtectedFileTicketView().get_ticket_user(payload)
+            assert user == owner and user.current_profile is None
+        finally:
+            importlib.reload(download_views)
+        assert download_views.PROFILES_INSTALLED is True
 
 
 class TestAliasStorage:

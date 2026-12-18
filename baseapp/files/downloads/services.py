@@ -1,9 +1,11 @@
 """Loading, checking and serving a protected file; shared by the views, GraphQL and DRF."""
 
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import cached_property
 from typing import Any, Literal, Optional
+from urllib.parse import quote
 
 from django.conf import settings
 from django.core.files import File as DjangoFile
@@ -14,23 +16,28 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import NotFound
 
+from .exceptions import StorageUnavailable
 from .registry import ProtectedFileSpec, UserType
 from .responses import Content, protected_file_response
 from .signals import protected_file_downloaded
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_DOWNLOADS_URL = "/v1/files/protected/"
 
 
-def _size_errors() -> tuple[type[Exception], ...]:
-    """What reading a missing file's size raises: OSError locally, ClientError on S3."""
+def _storage_errors() -> tuple[type[Exception], ...]:
+    """What a failing storage raises: OSError locally, botocore's errors on S3."""
     try:
-        from botocore.exceptions import ClientError
+        from botocore.exceptions import BotoCoreError, ClientError
     except ImportError:
-        return (OSError, ValueError)
-    return (OSError, ValueError, ClientError)
+        return (OSError,)
+    return (OSError, ClientError, BotoCoreError)
 
 
-SIZE_ERRORS = _size_errors()
+STORAGE_ERRORS = _storage_errors()
+# Reading a missing file's size: the storage errors, or ValueError for a name-less file.
+SIZE_ERRORS = (*STORAGE_ERRORS, ValueError)
 
 
 def protected_downloads_url() -> str:
@@ -40,8 +47,12 @@ def protected_downloads_url() -> str:
 
 
 def download_path(spec: ProtectedFileSpec, obj: models.Model) -> str:
-    """The authenticated download path of ``obj``'s file (checked against the session/JWT)."""
-    return f"{protected_downloads_url()}{spec.key}/{spec.get_lookup_value(obj)}"
+    """
+    The authenticated download path of ``obj``'s file (checked against the session/JWT). The
+    lookup value is percent-encoded, so values with ``/``, ``?`` or ``#`` keep naming ``obj``.
+    """
+    object_id = quote(spec.get_lookup_value(obj), safe="")
+    return f"{protected_downloads_url()}{spec.key}/{object_id}"
 
 
 def ticket_path(ticket: str) -> str:
@@ -66,8 +77,43 @@ def get_protected_object(spec: ProtectedFileSpec, user: UserType, object_id: Any
 
 
 def is_stored(field_file: FieldFile) -> bool:
-    """Whether the field holds a name and its storage has that file."""
-    return bool(field_file) and field_file.storage.exists(field_file.name)
+    """
+    Whether the field holds a name and its storage has that file.
+
+    Raises:
+        StorageUnavailable: the storage failed (logged), e.g. S3 denied the request.
+    """
+    if not field_file:
+        return False
+    try:
+        return field_file.storage.exists(field_file.name)
+    except STORAGE_ERRORS:
+        logger.exception("Protected download: could not check the stored file %r", field_file.name)
+        raise StorageUnavailable() from None
+
+
+def file_version(field_file: FieldFile) -> str:
+    """
+    What identifies the stored file beyond its name: its size and modified time, which change
+    when it is replaced under the same name (storages that overwrite in place). A storage
+    that reports neither gives the name alone.
+
+    Raises:
+        StorageUnavailable: the storage failed (logged).
+    """
+    storage, name = field_file.storage, field_file.name
+    parts = [name]
+    try:
+        for read in (storage.size, storage.get_modified_time):
+            try:
+                value = read(name)
+            except NotImplementedError:
+                continue
+            parts.append(value.isoformat() if isinstance(value, datetime) else str(value))
+    except STORAGE_ERRORS:
+        logger.exception("Protected download: could not read the stored file %r", name)
+        raise StorageUnavailable() from None
+    return "|".join(parts)
 
 
 def get_protected_content(spec: ProtectedFileSpec, obj: models.Model) -> Content:
@@ -99,8 +145,19 @@ def serve_protected_file(
     user: UserType,
     via: Literal["session", "ticket"],
 ) -> HttpResponse:
-    """Build the response for an object whose access was checked, and send the signal."""
-    response = protected_file_response(spec, obj, get_protected_content(spec, obj), request)
+    """
+    Build the response for an object whose access was checked, and send the signal.
+
+    Raises:
+        NotFound: nothing to serve.
+        StorageUnavailable: the storage failed (logged).
+    """
+    content = get_protected_content(spec, obj)
+    try:
+        response = protected_file_response(spec, obj, content, request)
+    except STORAGE_ERRORS:
+        logger.exception("Protected download: could not open the file of %r", spec.key)
+        raise StorageUnavailable() from None
     protected_file_downloaded.send(
         sender=spec.model,
         instance=obj,

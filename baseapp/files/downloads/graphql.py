@@ -7,7 +7,7 @@ from django.http import Http404
 from django.utils.translation import gettext_lazy as _
 from graphql.error import GraphQLError
 from graphql_relay import from_global_id
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, NotFound
 
 from baseapp_core.graphql import RelayMutation
 from baseapp_core.hashids.utils import is_uuid4
@@ -17,6 +17,7 @@ from .services import (
     ProtectedFileInfo,
     describe_protected_file,
     get_protected_object,
+    is_stored,
     link_expires_at,
     ticket_path,
 )
@@ -55,6 +56,25 @@ class ProtectedFileField(graphene.Field):
         if self.protected_key:
             return protected_files.get(self.protected_key)
         return protected_files.get_for(root, self.protected_field_name)
+
+    def optimizer_hook(self, compiler: Any) -> None:
+        """
+        Called by ``graphene-django-query-optimizer``: select the columns the description
+        reads (the file, the lookup value and the spec's ``only_fields``), so an optimized
+        queryset that loads only the requested fields does not load them again row by row.
+        """
+        spec = self.get_spec(compiler.optimizer.model)
+        if spec is None:
+            return
+        only_fields = compiler.optimizer.only_fields
+        only_fields.extend([spec.field, *spec.only_fields])
+        lookup = spec.lookup_attname()
+        if lookup in ("pk", "public_id"):
+            # The primary key; selecting it also makes `DjangoObjectType.pre_optimization_hook`
+            # annotate the public id, which is not a column.
+            only_fields.append(spec.model._meta.pk.attname)
+        else:
+            only_fields.append(lookup)
 
     def resolve_protected_file(
         self, root: Any, info: graphene.ResolveInfo, **kwargs: Any
@@ -146,12 +166,14 @@ class ProtectedFileLink(RelayMutation):
         user = info.context.user
         try:
             obj = get_protected_object(spec, user, resolve_lookup_value(info, spec, object_id))
+            # Without `ensure`, a file missing from storage could only open as a 404.
+            stored = is_stored(spec.get_field_file(obj))
+            if not stored and spec.ensure is None:
+                raise NotFound(_("File not found."))
+            ticket = ProtectedDownloadTicket.mint(spec, obj, user, stored=stored)
         except (APIException, Http404, DjangoPermissionDenied) as exc:
             raise graphql_error(exc) from None
-        if spec.is_empty(obj):
-            raise GraphQLError(str(_("File not found.")), extensions={"code": "not_found"})
 
-        ticket = ProtectedDownloadTicket.mint(spec, obj, user)
         return ProtectedFileLink(
             url=info.context.build_absolute_uri(ticket_path(ticket)),
             expires_at=link_expires_at(ProtectedDownloadTicket.max_age()),

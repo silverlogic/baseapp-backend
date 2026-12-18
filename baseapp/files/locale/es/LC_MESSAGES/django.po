@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-16 20:54+0000\n"
+"POT-Creation-Date: 2026-12-17 22:40+0000\n"
 "PO-Revision-Date: 2026-10-12 16:00+0000\n"
 "Last-Translator: BaseApp i18n <dev@tsl.io>\n"
 "Language-Team: Spanish\n"
@@ -46,6 +46,11 @@ msgstr "BaseApp Archivos"
 msgid "This file is no longer available."
 msgstr "Este archivo ya no está disponible."
 
+#: downloads/exceptions.py
+msgid "The file is temporarily unavailable. Try again later."
+msgstr ""
+"El archivo no está disponible temporalmente. Inténtalo de nuevo más tarde."
+
 #: downloads/graphql.py
 msgid "Registry key of the file field."
 msgstr "Clave de registro del campo de archivo."
@@ -74,7 +79,7 @@ msgstr "El archivo protegido, o null si no hay acceso."
 msgid "File not found."
 msgstr "Archivo no encontrado."
 
-#: downloads/graphql.py downloads/registry.py
+#: downloads/graphql.py downloads/registry.py downloads/views.py
 msgid "You don't have permission to download this file."
 msgstr "No tienes permiso para descargar este archivo."
 

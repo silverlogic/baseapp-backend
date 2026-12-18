@@ -17,7 +17,7 @@ def storage_name(storage: Storage) -> str:
 
 @register()
 def check_protected_files(app_configs: Any = None, **kwargs: Any) -> list[Error]:
-    """Every registered protected file names a file field and a lookup field of its model."""
+    """Every registered protected file names a file field, lookup field and only_fields of its model."""
     errors = []
     for spec in protected_files:
         label = f"{spec.model._meta.label}.{spec.field}"
@@ -47,6 +47,17 @@ def check_protected_files(app_configs: Any = None, **kwargs: Any) -> list[Error]
                         f"Protected file {spec.key!r}: lookup_field {spec.lookup_field!r} is not "
                         f"a field of {spec.model._meta.label}.",
                         id="baseapp_files.E012",
+                    )
+                )
+        for name in spec.only_fields:
+            try:
+                spec.model._meta.get_field(name)
+            except FieldDoesNotExist:
+                errors.append(
+                    Error(
+                        f"Protected file {spec.key!r}: only_fields names {name!r}, which is not "
+                        f"a field of {spec.model._meta.label}.",
+                        id="baseapp_files.E013",
                     )
                 )
     return errors

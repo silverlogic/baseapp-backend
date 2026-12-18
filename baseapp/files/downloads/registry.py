@@ -9,16 +9,26 @@ serializers, the admin). Register fields from ``AppConfig.ready()``:
 
     from baseapp.files.downloads import protected_files
 
-    protected_files.register(Invoice, "pdf", filename=lambda invoice: f"{invoice.number}.pdf")
+    protected_files.register(
+        Invoice,
+        "pdf",
+        permission="billing.download_invoice_pdf",
+        filename=lambda invoice: f"{invoice.number}.pdf",
+    )
 """
 
 import re
 from dataclasses import dataclass
-from typing import Any, Callable, Iterator, Literal, Optional, Union
+from typing import Any, Callable, Iterator, Literal, Optional, Sequence, Union
 
 from django.apps import apps
 from django.contrib.auth.models import AnonymousUser
-from django.core.exceptions import ImproperlyConfigured, ObjectDoesNotExist, ValidationError
+from django.core.exceptions import (
+    FieldDoesNotExist,
+    ImproperlyConfigured,
+    ObjectDoesNotExist,
+    ValidationError,
+)
 from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
 from django.core.files import File as DjangoFile
 from django.db import models
@@ -58,6 +68,7 @@ class ProtectedFileSpec:
     csp: Optional[str]
     ensure: Optional[Callable[[models.Model], EnsureResult]]
     cache_control: str
+    only_fields: tuple[str, ...] = ()
 
     def get_queryset(self, user: UserType) -> models.QuerySet:
         """The objects ``user`` may address at all; others answer 404 rather than 403."""
@@ -85,9 +96,24 @@ class ProtectedFileSpec:
     def get_field_file(self, obj: models.Model) -> FieldFile:
         return getattr(obj, self.field)
 
+    def lookup_attname(self) -> str:
+        """
+        The attribute holding ``lookup_field``'s value: the column (``owner_id``) of a
+        relation, so the value is the related key rather than the related object's ``str``.
+        """
+        if self.lookup_field == "pk" or self.uses_public_id():
+            return self.lookup_field
+        try:
+            field = self.model._meta.get_field(self.lookup_field)
+        except FieldDoesNotExist:
+            return self.lookup_field
+        if field.is_relation and field.concrete:
+            return field.attname
+        return self.lookup_field
+
     def get_lookup_value(self, obj: models.Model) -> str:
         """The ``objectId`` clients use for ``obj``: its ``lookup_field`` value."""
-        return str(getattr(obj, self.lookup_field))
+        return str(getattr(obj, self.lookup_attname()))
 
     def is_empty(self, obj: models.Model) -> bool:
         """Nothing to serve: no stored file and no ``ensure`` to derive one."""
@@ -130,9 +156,23 @@ class ProtectedFileSpec:
         if self.check is not None:
             self.check(user, obj)
 
+    def in_queryset(self, user: UserType, obj: models.Model) -> bool:
+        """
+        Whether ``obj`` is among the objects ``user`` may address. Without a ``queryset``
+        every object is, at no cost; with one, it costs a query.
+        """
+        if self.queryset is None:
+            return True
+        return self.get_queryset(user or AnonymousUser()).filter(pk=obj.pk).exists()
+
     def is_accessible(self, user: UserType, obj: models.Model) -> bool:
-        """``check_access`` as a boolean, for fields that render null instead of failing."""
+        """
+        Whether ``user`` may download ``obj``'s file, as the download endpoints decide it
+        (``queryset``, then ``check_access``), for fields that render null instead of failing.
+        """
         try:
+            if not self.in_queryset(user, obj):
+                return False
             self.check_access(user, obj)
         except (APIException, DjangoPermissionDenied, Http404):
             return False
@@ -150,8 +190,8 @@ class ProtectedFilesRegistry:
         model: Union[type[models.Model], str],
         field: str,
         *,
+        permission: Union[str, Literal[False]],
         key: Optional[str] = None,
-        permission: Union[str, Literal[False], None] = None,
         check: Optional[Callable[[UserType, models.Model], None]] = None,
         queryset: Optional[Callable[[UserType], models.QuerySet]] = None,
         lookup_field: str = "pk",
@@ -161,6 +201,7 @@ class ProtectedFilesRegistry:
         csp: Optional[str] = None,
         ensure: Optional[Callable[[models.Model], EnsureResult]] = None,
         cache_control: str = DEFAULT_CACHE_CONTROL,
+        only_fields: Sequence[str] = (),
     ) -> ProtectedFileSpec:
         """
         Protect ``model.field``. Call it from ``AppConfig.ready()``.
@@ -168,10 +209,10 @@ class ProtectedFilesRegistry:
         Args:
             model: the model class, or its ``"app_label.ModelName"`` label.
             field: name of a ``FileField``/``ImageField`` on it.
+            permission: required; checked as ``user.has_perm(permission, obj)``, e.g. a
+                dedicated ``"billing.download_invoice_pdf"``. ``False`` skips it, leaving
+                ``check``/``queryset`` to decide (anyone may download when neither is given).
             key: identifies the field in URLs and GraphQL (default ``"<app>.<model>.<field>"``).
-            permission: checked as ``user.has_perm(permission, obj)`` (default
-                ``"<app>.view_<model>"``, i.e. "may view the object", which backends may grant
-                broadly); ``False`` skips it, leaving ``check``/``queryset``.
             check: ``callable(user, obj)`` run after the permission; it may raise DRF
                 ``PermissionDenied``/``NotAuthenticated``/``NotFound`` (codes included) or ``Gone``.
             queryset: ``callable(user)`` scoping which objects exist for ``user`` (404 outside it).
@@ -184,6 +225,8 @@ class ProtectedFilesRegistry:
             ensure: ``callable(obj)`` returning a ``FieldFile``, file or bytes when the stored file
                 is missing, to regenerate or derive it (``None``: 404).
             cache_control: the ``Cache-Control`` header (default ``"private, no-store"``).
+            only_fields: other columns ``filename``, ``content_type`` or ``check`` read, which
+                ``ProtectedFileField`` selects under the query optimizer (e.g. ``("number",)``).
         """
         if isinstance(model, str):
             model = apps.get_model(model)
@@ -195,12 +238,19 @@ class ProtectedFilesRegistry:
             )
         if key in self._specs:
             raise ImproperlyConfigured(f"A protected file is already registered as {key!r}.")
+        if isinstance(only_fields, str):
+            raise ImproperlyConfigured(
+                f"Protected file {key!r}: only_fields must be a list of field names."
+            )
         if disposition not in DISPOSITIONS:
             raise ImproperlyConfigured(
                 f"Protected file {key!r}: disposition must be one of {DISPOSITIONS}."
             )
-        if permission is None:
-            permission = f"{model._meta.app_label}.view_{model._meta.model_name}"
+        if permission is not False and (not isinstance(permission, str) or not permission):
+            raise ImproperlyConfigured(
+                f"Protected file {key!r}: permission must be a permission name, or False to "
+                "leave access to check/queryset."
+            )
 
         spec = ProtectedFileSpec(
             key=key,
@@ -216,6 +266,7 @@ class ProtectedFilesRegistry:
             csp=csp,
             ensure=ensure,
             cache_control=cache_control,
+            only_fields=tuple(only_fields),
         )
         self._specs[key] = spec
         return spec

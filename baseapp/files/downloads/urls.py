@@ -19,7 +19,9 @@ urlpatterns = [
         name="protected-file-ticket",
     ),
     re_path(
-        r"^(?P<key>[\w.-]+)/(?P<object_id>[^/]+)$",
+        # The object id may contain "/": `download_path` encodes it as %2F, which the
+        # server decodes before routing.
+        r"^(?P<key>[\w.-]+)/(?P<object_id>.+)$",
         ProtectedFileDownloadView.as_view(),
         name="protected-file-download",
     ),
