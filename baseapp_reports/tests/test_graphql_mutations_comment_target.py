@@ -1,11 +1,17 @@
+from collections.abc import Generator
+
 import pytest
 import swapper
+from django.contrib.auth.models import Permission
 
 from baseapp_comments.tests.factories import CommentFactory
+from baseapp_comments.tests.helpers import PrivatePagesMetadataService
+from baseapp_core.plugins import shared_services
 from baseapp_core.tests.factories import UserFactory
+from baseapp_pages.tests.factories import PageFactory
 from baseapp_profiles.tests.factories import ProfileFactory
 
-from .factories import ReportTypeFactory
+from .factories import ReportFactory, ReportTypeFactory
 
 Comment = swapper.load_model("baseapp_comments", "Comment")
 Report = swapper.load_model("baseapp_reports", "Report")
@@ -48,6 +54,42 @@ query ReportTypes($targetObjectId: String) {
     }
 }
 """
+
+REPORT_TARGET_GRAPHQL = """
+query ReportTarget($id: ID!) {
+    report(id: $id) {
+        id
+        target {
+            id
+            ... on Comment {
+                body
+            }
+        }
+    }
+}
+"""
+
+
+@pytest.fixture
+def private_pages() -> Generator[None, None, None]:
+    """Every page's comments are private (`is_comments_private`), with the default backend."""
+    original = shared_services.get("commentable_metadata")
+    shared_services.register(PrivatePagesMetadataService())
+    yield
+    shared_services.register(original)
+
+
+def _grant(user, app_label: str, codename: str) -> None:
+    user.user_permissions.add(
+        Permission.objects.get(content_type__app_label=app_label, codename=codename)
+    )
+
+
+def _report_target(client, report) -> dict | None:
+    content = client(REPORT_TARGET_GRAPHQL, variables={"id": report.relay_id}).json()
+    assert "errors" not in content, content
+    assert content["data"]["report"]["id"] == report.relay_id
+    return content["data"]["report"]["target"]
 
 
 def _report_variables(comment, report_type) -> dict:
@@ -138,3 +180,68 @@ def test_seeded_report_types_are_scoped_to_comments(graphql_user_client) -> None
 
     keys = {edge["node"]["key"] for edge in content["data"]["allReportTypes"]["edges"]}
     assert keys == {"spam", "inappropriate", "fake", "other"}
+
+
+def test_report_target_returns_a_comment_the_user_may_view(
+    django_user_client, graphql_user_client
+) -> None:
+    comment = CommentFactory(target=PageFactory(), user=UserFactory(), body="visible")
+    report = ReportFactory(user=django_user_client.user, target=comment)
+
+    target = _report_target(graphql_user_client, report)
+
+    assert target == {"id": comment.relay_id, "body": "visible"}
+
+
+def test_report_target_hides_a_comment_whose_target_went_private_from_its_reporter(
+    django_user_client, graphql_user_client
+) -> None:
+    comment = CommentFactory(target=PageFactory(), user=UserFactory(), body="secret")
+    report_type = ReportType.objects.get(key="spam")
+    content = graphql_user_client(
+        REPORT_CREATE_GRAPHQL, variables=_report_variables(comment, report_type)
+    ).json()
+    assert "errors" not in content, content
+    report = Report.objects.get()
+
+    # The page's comments go private after the report: the reporter keeps the report, not the body.
+    original = shared_services.get("commentable_metadata")
+    shared_services.register(PrivatePagesMetadataService())
+    try:
+        assert _report_target(graphql_user_client, report) is None
+    finally:
+        shared_services.register(original)
+
+
+def test_report_target_hides_a_private_comment_from_a_report_viewer(
+    private_pages, django_user_client, graphql_user_client
+) -> None:
+    """`view_report` lets the user read every report, but not the comments they point at."""
+    _grant(django_user_client.user, Report._meta.app_label, "view_report")
+    comment = CommentFactory(target=PageFactory(), user=UserFactory(), body="secret")
+    report = ReportFactory(user=UserFactory(), target=comment)
+
+    assert _report_target(graphql_user_client, report) is None
+
+
+def test_report_target_shows_a_private_comment_to_a_moderator(
+    private_pages, django_user_client, graphql_user_client
+) -> None:
+    _grant(django_user_client.user, Report._meta.app_label, "view_report")
+    _grant(django_user_client.user, Comment._meta.app_label, "view_all_comments")
+    comment = CommentFactory(target=PageFactory(), user=UserFactory(), body="secret")
+    report = ReportFactory(user=UserFactory(), target=comment)
+
+    assert _report_target(graphql_user_client, report) == {
+        "id": comment.relay_id,
+        "body": "secret",
+    }
+
+
+def test_report_target_returns_a_profile_unchanged(
+    private_pages, django_user_client, graphql_user_client
+) -> None:
+    profile = ProfileFactory()
+    report = ReportFactory(user=django_user_client.user, target=profile)
+
+    assert _report_target(graphql_user_client, report) == {"id": profile.relay_id}

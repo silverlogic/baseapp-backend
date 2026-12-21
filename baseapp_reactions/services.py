@@ -7,6 +7,8 @@ from django.apps import apps
 
 from baseapp_core.plugins import SharedServiceProvider
 
+from .models import IS_REACTIONS_ENABLED_ANNOTATION, REACTIONS_COUNT_ANNOTATION
+
 if TYPE_CHECKING:
     from django.db.models import Model, QuerySet
 
@@ -46,8 +48,8 @@ class ReactableMetadataService(SharedServiceProvider):
         When the annotation is present but NULL (no metadata row exists yet) we return
         the default counts dict immediately — no extra round-trip — same shape as
         ratings' `get_ratings_count` which short-circuits on annotation presence."""
-        if hasattr(obj, "_reactable_reactions_count"):
-            val = obj._reactable_reactions_count
+        if hasattr(obj, REACTIONS_COUNT_ANNOTATION):
+            val = getattr(obj, REACTIONS_COUNT_ANNOTATION)
             return val if val is not None else self._default_counts()
         metadata = self.get_metadata(obj)
         if metadata is not None:
@@ -56,8 +58,8 @@ class ReactableMetadataService(SharedServiceProvider):
 
     def is_reactions_enabled(self, obj) -> bool:
         """Return whether reactions are enabled for `obj`. Uses annotation if available."""
-        if hasattr(obj, "_reactable_is_reactions_enabled"):
-            val = obj._reactable_is_reactions_enabled
+        if hasattr(obj, IS_REACTIONS_ENABLED_ANNOTATION):
+            val = getattr(obj, IS_REACTIONS_ENABLED_ANNOTATION)
             return val if val is not None else True
         metadata = self.get_metadata(obj)
         return metadata.is_reactions_enabled if metadata else True

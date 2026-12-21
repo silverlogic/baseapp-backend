@@ -2,10 +2,11 @@ from unittest.mock import patch
 
 import pytest
 import swapper
+from django.db.models import Model
 from django.test import override_settings
 
 from baseapp_comments.tests.factories import CommentFactory
-from baseapp_core.graphql.testing.fixtures import graphql_query
+from baseapp_core.graphql.testing.fixtures import GraphQLClient, graphql_query
 from baseapp_core.plugins import shared_services
 from baseapp_core.tests.factories import UserFactory
 from baseapp_profiles.tests.factories import ProfileFactory
@@ -204,3 +205,66 @@ def test_user_cant_react_with_profile(graphql_user_client) -> None:
     content = response.json()
     assert content["errors"][0]["extensions"]["code"] == "permission_required"
     assert Reaction.objects.all().count() == 0
+
+
+REACTION_TOGGLE_TARGET_COUNT_GRAPHQL = """
+    mutation ReactionToggleMutation($input: ReactionToggleInput!) {
+        reactionToggle(input: $input) {
+            target {
+                ... on Comment {
+                    reactionsCount {
+                        total
+                        LIKE
+                        DISLIKE
+                    }
+                }
+            }
+        }
+    }
+"""
+
+
+def _toggle_payload_count(
+    graphql_user_client: GraphQLClient, comment: Model, reaction_type: str
+) -> dict:
+    response = graphql_user_client(
+        REACTION_TOGGLE_TARGET_COUNT_GRAPHQL,
+        variables={"input": {"targetObjectId": comment.relay_id, "reactionType": reaction_type}},
+    )
+    content = response.json()
+    assert "errors" not in content, content
+    return content["data"]["reactionToggle"]["target"]["reactionsCount"]
+
+
+def test_reaction_toggle_payload_counts_the_added_reaction(
+    graphql_user_client: GraphQLClient,
+) -> None:
+    # The target is loaded through get_node, whose queryset annotates the reactions count from
+    # before the toggle; the payload must show the count after it.
+    comment = CommentFactory()
+
+    count = _toggle_payload_count(graphql_user_client, comment, ReactionTypes.LIKE.name)
+
+    assert count == {"total": 1, "LIKE": 1, "DISLIKE": 0}
+
+
+def test_reaction_toggle_payload_counts_the_removed_reaction(
+    graphql_user_client: GraphQLClient,
+) -> None:
+    comment = CommentFactory()
+    _toggle_payload_count(graphql_user_client, comment, ReactionTypes.LIKE.name)
+
+    count = _toggle_payload_count(graphql_user_client, comment, ReactionTypes.LIKE.name)
+
+    assert count == {"total": 0, "LIKE": 0, "DISLIKE": 0}
+
+
+def test_reaction_toggle_payload_counts_the_changed_reaction(
+    graphql_user_client: GraphQLClient,
+) -> None:
+    comment = CommentFactory()
+    _toggle_payload_count(graphql_user_client, comment, ReactionTypes.LIKE.name)
+
+    count = _toggle_payload_count(graphql_user_client, comment, ReactionTypes.DISLIKE.name)
+
+    assert count == {"total": 1, "LIKE": 0, "DISLIKE": 1}

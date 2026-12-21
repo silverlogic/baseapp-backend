@@ -48,6 +48,8 @@ dependencies = [
     "djmail>=2.0",
     "django-constance>=4.3.2",
     "django_jinja>=2.11",
+    # Keep pinned: baseapp.activity_log.services reads pghistory.runtime._tracker (internal API).
+    # Bump only with baseapp/activity_log/tests/test_pghistory_internals.py passing.
     "django-pghistory==3.9.1",
     "django-ipware>=7.0.1",
     "python-ipware>=3.0.0",

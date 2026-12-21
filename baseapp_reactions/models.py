@@ -22,6 +22,11 @@ from baseapp_core.plugins import apply_if_installed
 if TYPE_CHECKING:
     from baseapp_core.graphql import DjangoObjectType
 
+# Set by `ReactableMetadata.annotate_queryset`; `ReactableMetadataService` reads them in place of
+# the metadata row.
+REACTIONS_COUNT_ANNOTATION = "_reactable_reactions_count"
+IS_REACTIONS_ENABLED_ANNOTATION = "_reactable_is_reactions_enabled"
+
 
 def default_reactions_count() -> dict[str, int]:
     """Default value for `ReactableMetadata.reactions_count`. Returns a fresh dict
@@ -170,7 +175,7 @@ class AbstractReactableMetadata(DocumentIdUniqueTargetMixin, TimeStampedModel):
     def annotate_queryset(cls, queryset) -> models.QuerySet:
         """
         Annotate `queryset` with reactable metadata so resolvers don't N+1.
-        Adds `_reactable_reactions_count`, `_reactable_is_reactions_enabled`,
+        Adds `REACTIONS_COUNT_ANNOTATION`, `IS_REACTIONS_ENABLED_ANNOTATION`,
         and a flat public `reactions_count_total` (integer cast of the
         `reactions_count->total` JSON key) so consumer-side ORDER BY can
         sort on a real expression. Mirrors the public-name pattern
@@ -188,14 +193,16 @@ class AbstractReactableMetadata(DocumentIdUniqueTargetMixin, TimeStampedModel):
             )[:1]
         )
         return queryset.annotate(
-            _reactable_reactions_count=Subquery(metadata_qs.values("reactions_count")[:1]),
-            _reactable_is_reactions_enabled=Coalesce(
-                Subquery(
-                    metadata_qs.values("is_reactions_enabled")[:1],
-                    output_field=models.BooleanField(),
+            **{
+                REACTIONS_COUNT_ANNOTATION: Subquery(metadata_qs.values("reactions_count")[:1]),
+                IS_REACTIONS_ENABLED_ANNOTATION: Coalesce(
+                    Subquery(
+                        metadata_qs.values("is_reactions_enabled")[:1],
+                        output_field=models.BooleanField(),
+                    ),
+                    Value(True),
                 ),
-                Value(True),
-            ),
+            },
             reactions_count_total=Coalesce(
                 Cast(total_subq, output_field=IntegerField()),
                 Value(0),

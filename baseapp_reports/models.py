@@ -20,6 +20,10 @@ from baseapp_core.models import (
 if TYPE_CHECKING:
     from baseapp_core.graphql import DjangoObjectType
 
+# Set by `ReportableMetadata.annotate_queryset`; `ReportableMetadataService.get_reports_count`
+# reads it in place of the metadata row.
+REPORTS_COUNT_ANNOTATION = "_reportable_reports_count"
+
 
 def default_reports_count() -> dict[str, int]:
     return {"total": 0}
@@ -176,7 +180,7 @@ class AbstractReportableMetadata(DocumentIdUniqueTargetMixin, TimeStampedModel):
         """
         Annotate `queryset` with reportable metadata to prevent N+1 queries when
         resolving `reports_count` for many rows of the same model.
-        Adds `_reportable_reports_count` (zero-total dict when no metadata row exists).
+        Adds `REPORTS_COUNT_ANNOTATION` (zero-total dict when no metadata row exists).
         """
         model_cls = queryset.model
         ct_id = ContentType.objects.get_for_model(model_cls).pk
@@ -185,8 +189,10 @@ class AbstractReportableMetadata(DocumentIdUniqueTargetMixin, TimeStampedModel):
             target__object_id=OuterRef("pk"),
         )
         return queryset.annotate(
-            _reportable_reports_count=Coalesce(
-                Subquery(metadata_qs.values("reports_count")[:1]),
-                Value(default_reports_count(), output_field=models.JSONField()),
-            ),
+            **{
+                REPORTS_COUNT_ANNOTATION: Coalesce(
+                    Subquery(metadata_qs.values("reports_count")[:1]),
+                    Value(default_reports_count(), output_field=models.JSONField()),
+                ),
+            },
         )

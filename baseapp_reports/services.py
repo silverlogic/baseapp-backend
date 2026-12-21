@@ -9,7 +9,7 @@ from django.db.models import OuterRef, Subquery
 
 from baseapp_core.plugins import SharedServiceProvider
 
-from .models import default_reports_count
+from .models import REPORTS_COUNT_ANNOTATION, default_reports_count
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AbstractBaseUser, AnonymousUser
@@ -50,8 +50,8 @@ class ReportableMetadataService(SharedServiceProvider):
 
     def get_reports_count(self, obj) -> dict:
         """Return reports count dict for `obj`. Uses annotation if available."""
-        if hasattr(obj, "_reportable_reports_count"):
-            val = obj._reportable_reports_count
+        if hasattr(obj, REPORTS_COUNT_ANNOTATION):
+            val = getattr(obj, REPORTS_COUNT_ANNOTATION)
             return val if val is not None else default_reports_count()
         metadata = self.get_metadata(obj)
         return metadata.reports_count if metadata else default_reports_count()

@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING, Optional
 import graphene
 import graphene_django_optimizer as gql_optimizer
 import swapper
+from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
 from graphene.types.generic import GenericScalar
 from graphene_django.filter import DjangoFilterConnectionField
@@ -135,6 +136,17 @@ class BaseReportObjectType:
         if not info.context.user.has_perm(VIEW_REPORT_PERMISSION, node):
             return None
         return node
+
+    def resolve_target(root, info: graphene.ResolveInfo, **kwargs) -> "Model | None":
+        # The target isn't loaded through its type's get_node, so a comment the user may not
+        # view (for example on a target whose comments went private after the report) gives
+        # null, as on node(id). Other targets are returned unchanged.
+        target = root.target
+        if target is not None and apps.is_installed("baseapp_comments"):
+            from baseapp_comments.graphql.object_types import viewable_comment
+
+            return viewable_comment(target, info)
+        return target
 
     @classmethod
     def get_queryset(cls, queryset, info) -> "QuerySet":
