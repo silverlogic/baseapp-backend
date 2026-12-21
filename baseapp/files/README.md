@@ -14,6 +14,7 @@ REST API endpoints for S3 direct multipart uploads, allowing clients to upload l
   - [API Endpoints](#api-endpoints)
 - [Client Implementation](#client-implementation)
 - [Private Files and Anonymous Uploads](#private-files-and-anonymous-uploads)
+- [Protected Downloads](#protected-downloads)
 - [Admin: an Object's Files](#admin-an-objects-files)
 - [Background Tasks](#background-tasks)
 - [Troubleshooting](#troubleshooting)
@@ -651,6 +652,237 @@ ownership since no user owns the file:
 Anonymous uploads never attached are deleted after `BASEAPP_FILES_UNCLAIMED_ANONYMOUS_MAX_AGE`
 by `cleanup_unclaimed_anonymous_files`. It locks and re-checks each file before deleting it, and
 attaching locks the same rows, so a file attached meanwhile is kept.
+
+## Protected Downloads
+
+`baseapp.files.downloads` serves **model file fields** (an invoice PDF, a certificate, an
+import sheet: any `FileField`/`ImageField`, not only `File`) through the app instead of their
+storage URL, and checks the viewer's access **on every request**. Signed storage URLs (above)
+let anyone holding the link open the file; a protected download does not.
+
+Nothing changes until a project registers a field: the endpoints are mounted by the files
+plugin (or by hand, below) but serve only registered fields.
+
+### Requirements
+
+Registering a field adds a protected way to serve it; it does not close the other ways.
+
+- **Keep the field on private storage**: an S3 bucket with `querystring_auth` and no public
+  access, `SignedFileSystemStorage`, an `AliasStorage` naming one of them, or a directory the
+  web server does not serve. A field on the default `FileSystemStorage` or a public bucket
+  stays readable by anyone at its `MEDIA_URL`/bucket URL. The system check
+  `baseapp_files.W010` warns about registered fields whose storage does not sign its URLs;
+  silence it (`SILENCED_SYSTEM_CHECKS`) only when the web server denies those URLs.
+- **Do not expose the raw field**: leave it out of `DjangoObjectType`s (`fields`/`exclude`)
+  and serializers, or replace it there with `ProtectedFileField` /
+  `ProtectedFileSerializerField` (below); a plain `FileField` in a payload hands out its
+  storage URL. In the admin, use `ProtectedFileAdminMixin`.
+
+### Registering a field
+
+From `AppConfig.ready()`:
+
+```python
+from baseapp.files.downloads import Gone, protected_files
+
+
+def check_not_revoked(user, certificate):
+    if certificate.revoked_at:
+        raise Gone()
+
+
+class BillingConfig(AppConfig):
+    def ready(self):
+        protected_files.register(
+            "billing.Invoice",
+            "pdf",
+            permission="billing.download_invoice_pdf",
+            filename=lambda invoice: f"{invoice.number}.pdf",
+            only_fields=("number",),  # what filename reads, for the query optimizer
+            ensure=lambda invoice: render_invoice_pdf(invoice),  # missing file: rebuild it
+        )
+        protected_files.register(
+            "events.Certificate",
+            "html",
+            permission=False,  # anyone the queryset lets through, unless check refuses
+            queryset=lambda user: Certificate.objects.filter(attendee=user),
+            disposition="inline",
+            csp="sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+            check=check_not_revoked,
+        )
+```
+
+| Argument | Default | |
+|---|---|---|
+| `permission` | required | Checked as `user.has_perm(permission, obj)`; `False` skips it, leaving access to `queryset` and `check` |
+| `key` | `"<app>.<model>.<field>"` | Identifies the field in URLs and GraphQL |
+| `check` | `None` | `callable(user, obj)` run after the permission. Raise DRF `PermissionDenied` / `NotAuthenticated` / `NotFound` (with your own `code`) or `Gone` (410); they reach the client as they are |
+| `queryset` | all objects | `callable(user)`: objects outside it answer 404 instead of 403, and their description is null |
+| `lookup_field` | `"pk"` | What `objectId` matches; `"public_id"` works on `DocumentIdMixin` models, and a relation matches its key |
+| `filename` | stored base name | Download name: a `callable(obj)` or a literal |
+| `content_type` | allowlisted type of the name | A `callable(obj)` or a literal; unknown types are `application/octet-stream` |
+| `disposition` | `"attachment"` | `"inline"` is honoured for types browsers display without running script (images, PDF, audio, video), or when `csp` is given |
+| `csp` | `"sandbox; default-src 'none'"` on inline responses | Content-Security-Policy of inline responses |
+| `ensure` | `None` | `callable(obj)` returning a `FieldFile`, a file or bytes when nothing is stored, to regenerate or derive the content |
+| `cache_control` | `"private, no-store"` | |
+| `only_fields` | `()` | Other columns `filename`, `content_type` or `check` read; `ProtectedFileField` selects them under `graphene-django-query-optimizer`, so they are not loaded row by row |
+
+**`permission` is required**, so every registration states who may download. It is checked
+per object with `user.has_perm(permission, obj)`, and what that grants depends on the
+authentication backends: under Django's `ModelBackend` alone, object-level `has_perm` is
+always `False`, so only superusers pass; under a BaseApp permission backend a view permission
+may be broad (`view_profile` is true for any public profile, for anyone). Being allowed to see
+an object is often not the same as being allowed to download its private file, so prefer a
+dedicated permission (for example `"billing.download_invoice_pdf"`, granted by your backend).
+`permission=False` leaves the decision to `queryset` and `check`; with neither, anyone may
+download.
+
+A system check reports a registration whose field does not exist (`baseapp_files.E010`), is
+not a file field (`E011`), whose `lookup_field` does not exist (`E012`) or whose `only_fields`
+name a missing field (`E013`), and warns when its storage does not keep files private (`W010`,
+see Requirements).
+
+Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, the
+`Cache-Control` above and a `Content-Disposition` whose name is stripped of path components and
+control characters. Inline PDFs display under the default `sandbox` CSP: tested in Chromium 143
+and Firefox, opened in a tab and embedded in a cross-origin `<iframe>`.
+
+### Endpoints
+
+Both live in `baseapp.files.downloads.urls`, a separate include so a project that leaves the
+upload API unmounted can mount only these. The files plugin's `v1_urlpatterns` mount them at
+`/v1/files/protected/`; elsewhere:
+
+```python
+v1_urlpatterns += [re_path(r"^files/protected/", include("baseapp.files.downloads.urls"))]
+BASEAPP_FILES_PROTECTED_DOWNLOADS_URL = "/v1/files/protected/"  # where it is mounted
+```
+
+- `GET /v1/files/protected/{key}/{objectId}`: for a caller authenticated by the project's
+  `DEFAULT_AUTHENTICATION_CLASSES` (JWT, token...) or the session, so admin links work. It
+  honours the `Current-Profile` header like `CurrentProfileMixin`. 401 anonymous, 404 unknown
+  or outside `queryset`, 403 without access, then whatever `check` raises. It runs
+  `BASEAPP_FILES_DOWNLOAD_TICKET_USER_CHECK` (403 when it refuses) but not the project's
+  `DEFAULT_PERMISSION_CLASSES`: the spec decides access. `objectId` is percent-encoded, so
+  lookup values with `/`, `?` or `#` work.
+- `GET /v1/files/protected/t/{ticket}`: a **download link**, minted with the GraphQL mutation
+  below. The ticket is the only credential, so the link opens natively (a new tab, a download)
+  without an `Authorization` header.
+
+Both answer `GET` only: `HEAD` is 405, so link previews and prefetchers that probe with it
+neither run `ensure` nor send `protected_file_downloaded`. Both ignore `Accept`, so a client
+asking for the file's type (`Accept: application/pdf`) gets the file; errors are JSON. A storage
+failure other than a missing file (an S3 permission or network error) is logged and answers a
+generic 503 (`storage_unavailable` in GraphQL).
+
+### Download links
+
+```graphql
+mutation {
+  protectedFileLink(input: { key: "billing.invoice.pdf", objectId: "42" }) {
+    url        # absolute link to /v1/files/protected/t/{ticket}
+    expiresAt
+    file { key objectId fileName contentType size }
+  }
+}
+```
+
+`objectId` may also be the object's Relay global id. Access is checked before minting; errors
+carry the failure's code (`not_authenticated`, `permission_denied`, `not_found`, `gone`,
+`storage_unavailable`, or your `check`'s own code). A file missing from storage answers
+`not_found` unless the spec has an `ensure` to rebuild it.
+
+A ticket is bound to the user who minted it and the profile they were acting as. On every use
+the link view reloads the user (who must still be active and have the same password), acts as
+that profile, runs `BASEAPP_FILES_DOWNLOAD_TICKET_USER_CHECK` and then **re-runs the same
+access check**, so revoking access takes effect immediately. A link stops working when it
+expires, when the file stored at minting is replaced (under another name, or under the same
+name by storages that overwrite in place, such as S3 with django-storages' default
+`file_overwrite=True`), when the user is deactivated, changes their password or may no longer
+use that profile, and when the field is unregistered. The link records the stored file's name
+and a digest of its size and modified time; a replacement with the same size within the
+storage's time resolution (one second on S3) is not told apart. A link minted while nothing was
+stored (content from `ensure`) keeps working after `ensure` saves a file: its first use pins it
+to that file in the cache (`CACHES["default"]`, shared across processes in production), and a
+later replacement stops it too. Recording and checking the version adds up to three storage
+reads (S3 `HEAD`s) when a link is minted and when it is used. A file gone from storage is served
+by `ensure`, as for a link minted without one, and the link is then pinned to the file `ensure`
+saved (even under the same name), so it keeps working until that file is replaced.
+**Logging out does not revoke links**: tickets are stateless, so a link minted before logout
+works until it expires. Anyone holding a fresh link can open that one file as the user who
+minted it, so keep the lifetime short.
+
+| Setting | Default | |
+|---|---|---|
+| `BASEAPP_FILES_DOWNLOAD_TICKET_MAX_AGE` | `300` | Link lifetime in seconds |
+| `BASEAPP_FILES_DOWNLOAD_TICKET_USER_CHECK` | `None` | `callable(user, request) -> bool` (or its dotted path) that can refuse a download, e.g. while a required second factor is missing. Runs on both endpoints: a link's use and the direct URL |
+| `BASEAPP_FILES_PROTECTED_DOWNLOADS_URL` | `"/v1/files/protected/"` | Where `baseapp.files.downloads.urls` is mounted |
+| `REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]["protected_download"]` | unset (no limit) | Per-IP rate of the link endpoint, e.g. `"120/hour"` |
+
+### Exposing protected files
+
+Clients never get a URL in a payload; they get a description and mint a link when the user
+clicks. The description is null when the field is empty or the viewer may not download it
+(outside `queryset`, without the `permission`, or refused by `check`).
+
+```python
+from baseapp.files.downloads.graphql import ProtectedFileField
+from baseapp.files.downloads.rest_framework import ProtectedFileSerializerField
+
+
+class InvoiceObjectType(DjangoObjectType):
+    pdf = ProtectedFileField("pdf")  # ProtectedFile {key objectId fileName contentType size}
+
+
+class InvoiceSerializer(serializers.ModelSerializer):
+    pdf = ProtectedFileSerializerField()  # {key, object_id, file_name, content_type, size}
+```
+
+`size` reads the storage (an S3 `HEAD` per object), so it is only computed when requested in
+GraphQL. A spec with a `queryset` costs one query per described object to check it. Under
+`graphene-django-query-optimizer`, `ProtectedFileField` selects the file and lookup columns
+itself, plus the spec's `only_fields`: list there what `filename`, `content_type` or `check`
+read. The mutation is
+part of `FilesMutations`; projects composing their schema by hand can add
+`baseapp.files.downloads.graphql.ProtectedFileMutations`.
+
+### Admin
+
+`ProtectedFileAdminMixin` replaces the upload widget of private file fields with a read-only
+`<field>_link`: registered fields link to the authenticated download (the admin session
+authenticates it), other private fields show their name only, public fields are unchanged. A
+private field named in the admin's own `fields`, `fieldsets`, `readonly_fields` or
+`list_display` shows as its link in the same place. A field is private when its storage only
+signs URLs, or is an `AliasStorage` named in `private_storage_aliases`.
+
+```python
+from baseapp.files.downloads.admin import ProtectedFileAdminMixin
+
+
+@admin.register(Invoice)
+class InvoiceAdmin(ProtectedFileAdminMixin, admin.ModelAdmin):
+    private_storage_aliases = ("private",)
+```
+
+### Signal and custom views
+
+`baseapp.files.downloads.protected_file_downloaded(sender, instance, field, key, user, request,
+via)` is sent after each served `GET` (`via` is `"session"` or `"ticket"`), e.g. to record
+access. For content that is not a registered field (say, an email attachment), build the same
+hardened response with `protected_content_response(content, filename=..., content_type=...,
+disposition=..., csp=...)`, or `protected_file_response(spec, obj, content)` for a spec, after
+checking access yourself.
+
+### AliasStorage
+
+`baseapp.files.storage.AliasStorage("private")` is a storage that resolves a `STORAGES` alias on
+every operation. Use it on fields whose storage differs per environment (a private bucket in
+production, a local directory in development): migrations record the alias rather than a
+backend, and `override_settings(STORAGES=...)` takes effect in tests.
+
+```python
+pdf = models.FileField(storage=AliasStorage("private"), upload_to="invoices/")
+```
 
 ## Admin: an Object's Files
 
