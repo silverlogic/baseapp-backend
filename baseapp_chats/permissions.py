@@ -1,4 +1,5 @@
 import swapper
+from django.apps import apps
 from django.contrib.auth.backends import BaseBackend
 from django.db import models
 
@@ -9,6 +10,8 @@ Message = swapper.load_model("baseapp_chats", "Message")
 ChatRoomParticipant = swapper.load_model("baseapp_chats", "ChatRoomParticipant")
 Profile = swapper.load_model("baseapp_profiles", "Profile")
 profile_app_label = Profile._meta.app_label
+chat_room_app_label = ChatRoom._meta.app_label
+REPORT_CHATROOM_PERMISSION = f"{chat_room_app_label}.report_chatroom"
 
 
 class ChatsPermissionsBackend(BaseBackend):
@@ -94,6 +97,14 @@ class ChatsPermissionsBackend(BaseBackend):
                     return False
 
             return obj.participants.filter(profile_id__in=my_profile_ids).exists()
+
+        if perm == REPORT_CHATROOM_PERMISSION and isinstance(obj, ChatRoom):
+            # Any participant who can see the room (group or 1:1) can report it.
+            return (
+                apps.is_installed("baseapp_reports")
+                and user_obj.is_authenticated
+                and user_obj.has_perm("baseapp_chats.view_chatroom", obj)
+            )
 
         if perm == "baseapp_chats.list_chatrooms":
             return obj.check_if_member(user_obj)

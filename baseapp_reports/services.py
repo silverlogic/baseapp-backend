@@ -18,6 +18,8 @@ if TYPE_CHECKING:
 # Set by `ReportableMetadataService.annotate_my_report_queryset`: the pk of the current
 # user's report on the row, or `None`. `ReportsInterface.resolve_my_report` reads it.
 MY_REPORT_ID_ANNOTATION = "_my_report_id"
+# Set by `ReportableMetadata.annotate_queryset`: the row's `reports_count` dict.
+REPORTS_COUNT_ANNOTATION = "_reportable_reports_count"
 
 
 class ReportableMetadataService(SharedServiceProvider):
@@ -50,8 +52,8 @@ class ReportableMetadataService(SharedServiceProvider):
 
     def get_reports_count(self, obj) -> dict:
         """Return reports count dict for `obj`. Uses annotation if available."""
-        if hasattr(obj, "_reportable_reports_count"):
-            val = obj._reportable_reports_count
+        if hasattr(obj, REPORTS_COUNT_ANNOTATION):
+            val = getattr(obj, REPORTS_COUNT_ANNOTATION)
             return val if val is not None else default_reports_count()
         metadata = self.get_metadata(obj)
         return metadata.reports_count if metadata else default_reports_count()

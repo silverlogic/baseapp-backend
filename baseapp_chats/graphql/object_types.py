@@ -8,6 +8,7 @@ from query_optimizer import DjangoConnectionField
 from query_optimizer.optimizer import QueryOptimizer
 from query_optimizer.typing import TModel
 
+from baseapp_auth.graphql import PermissionsInterface
 from baseapp_core.graphql import (
     DjangoObjectType,
     ThumbnailField,
@@ -16,7 +17,7 @@ from baseapp_core.graphql import (
     get_pk_from_relay_id,
 )
 from baseapp_core.graphql import Node as RelayNode
-from baseapp_core.plugins import graphql_shared_interfaces
+from baseapp_core.plugins import graphql_shared_interfaces, shared_services
 
 from .filters import ChatRoomFilter, ChatRoomParticipantFilter
 
@@ -368,8 +369,23 @@ class BaseChatRoomObjectType:
             return None
         return self.participants.filter(profile_id=profile_pk).exists()
 
+    @classmethod
+    def pre_optimization_hook(
+        cls, queryset: QuerySet[TModel], optimizer: QueryOptimizer
+    ) -> QuerySet[TModel]:
+        queryset = super().pre_optimization_hook(queryset, optimizer)
+        # Annotate reportable metadata and the viewer's report so ReportsInterface's
+        # reportsCount and myReport don't N+1 on room lists.
+        if service := shared_services.get("reportable_metadata"):
+            queryset = service.annotate_queryset(queryset)
+            user = getattr(getattr(optimizer.info, "context", None), "user", None)
+            queryset = service.annotate_my_report_queryset(queryset, user)
+        return queryset
+
     class Meta:
-        interfaces = (RelayNode,)
+        interfaces = graphql_shared_interfaces.get(
+            RelayNode, PermissionsInterface, "ReportsInterface"
+        )
         model = ChatRoom
         fields = (
             "id",

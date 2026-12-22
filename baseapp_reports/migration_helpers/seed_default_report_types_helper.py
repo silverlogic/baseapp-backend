@@ -25,6 +25,8 @@ Example:
                 "comment": ("baseapp_comments", "Comment"),
                 "page": ("baseapp_pages", "Page"),
                 "profile": ("baseapp_profiles", "Profile"),
+                "chat_room": ("baseapp_chats", "ChatRoom"),
+                "content_post": ("baseapp_content_feed", "ContentPost"),
             },
         )
 
@@ -53,35 +55,59 @@ if TYPE_CHECKING:
     from django.db.models import Manager, Model, QuerySet
 
 DEFAULT_REPORT_TYPES = [
-    {"key": "spam", "label": gettext_noop("Spam"), "targets": ["comment"]},
-    {"key": "inappropriate", "label": gettext_noop("Inappropriate"), "targets": ["comment"]},
-    {"key": "fake", "label": gettext_noop("Fake"), "targets": ["comment"]},
-    {"key": "other", "label": gettext_noop("Other"), "targets": ["comment", "page", "profile"]},
-    {"key": "scam", "label": gettext_noop("Scam or fraud"), "targets": ["page", "profile"]},
+    {
+        "key": "spam",
+        "label": gettext_noop("Spam"),
+        "targets": ["comment", "chat_room", "content_post"],
+    },
+    {
+        "key": "inappropriate",
+        "label": gettext_noop("Inappropriate"),
+        "targets": ["comment", "chat_room", "content_post"],
+    },
+    {"key": "fake", "label": gettext_noop("Fake"), "targets": ["comment", "content_post"]},
+    {
+        "key": "other",
+        "label": gettext_noop("Other"),
+        "targets": ["comment", "page", "profile", "chat_room", "content_post"],
+    },
+    {
+        "key": "scam",
+        "label": gettext_noop("Scam or fraud"),
+        "targets": ["page", "profile", "chat_room", "content_post"],
+    },
     {
         "key": "adult_content",
         "label": gettext_noop("Adult Content"),
-        "targets": ["page", "profile"],
+        "targets": ["page", "profile", "content_post"],
     },
     {
         "key": "violence",
         "label": gettext_noop("Violence, hate or exploitation"),
-        "targets": ["page", "profile"],
+        "targets": ["page", "profile", "chat_room", "content_post"],
     },
     {
         "key": "bulling",
         "label": gettext_noop("Bulling or unwanted contact"),
-        "targets": ["page", "profile"],
+        "targets": ["page", "profile", "chat_room", "content_post"],
     },
 ]
 
 DEFAULT_ADULT_CONTENT_SUBTYPES = [
-    {"key": "pornography", "label": gettext_noop("Pornography"), "targets": ["page", "profile"]},
-    {"key": "childAbuse", "label": gettext_noop("Child abuse"), "targets": ["page", "profile"]},
+    {
+        "key": "pornography",
+        "label": gettext_noop("Pornography"),
+        "targets": ["page", "profile", "content_post"],
+    },
+    {
+        "key": "childAbuse",
+        "label": gettext_noop("Child abuse"),
+        "targets": ["page", "profile", "content_post"],
+    },
     {
         "key": "prostituition",
         "label": gettext_noop("Prostituition"),
-        "targets": ["page", "profile"],
+        "targets": ["page", "profile", "content_post"],
     },
 ]
 

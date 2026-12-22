@@ -74,6 +74,15 @@ class AbstractBaseChatRoom(TimeStampedModel, DocumentIdMixin, RelayModel):
         verbose_name_plural = _("chat rooms")
 
     def __str__(self) -> str:
+        # Shown in admin (e.g. as a report's target): the title for groups, the
+        # participants' names for 1:1 rooms, which have no title.
+        if self.is_group and self.title:
+            return self.title
+        names = ", ".join(
+            str(participant.profile) for participant in self.participants.select_related("profile")
+        )
+        if names:
+            return _("Direct: %(names)s") % {"names": names}
         return str(self.pk)
 
     @classmethod
