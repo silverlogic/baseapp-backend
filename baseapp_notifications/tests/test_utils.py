@@ -105,7 +105,7 @@ def test_send_push_notification(send_notification, django_capture_on_commit_call
     with patch("baseapp_notifications.tasks.send_push_notification.delay") as mock:
         with django_capture_on_commit_callbacks(execute=True):
             send_notification(
-                sender=user,
+                sender=UserFactory(),
                 recipient=user,
                 verb="sent as push",
                 add_to_history=False,

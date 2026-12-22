@@ -28,8 +28,7 @@ For example: [nossila](https://github.com/nossila/) `(actor)`
 
 ## Whats missing
 
-- Finish implementing push notifications
-- DRF views and serializers
+- Push for Windows and Web devices (only Apple and Android are wired)
 
 ## How to install:
 
@@ -90,26 +89,33 @@ INSTALLED_APPS = [
 ]
 ```
 
-2 - Set the push notifications settings in your `settings/base.py`:
+2 - Configure the credentials. In the template, `PUSH_NOTIFICATIONS_SETTINGS` (in `settings/base.py`) is built only from the env vars that are present (see `.env.example`):
 
-```python
-PUSH_NOTIFICATIONS_SETTINGS = {
-  "FCM_API_KEY": "[your api key]",
-  "APNS_CERTIFICATE": ["Absolute path to your APNS certificate file"],
-  "APNS_TOPIC": ["Apple app ID"],
-  "DEFAULT_CLOUD_MESSAGE_TYPE": "FCM",
-  "UPDATE_ON_DUPLICATE_REG_ID": True/False,
-  "APNS_USE_SANDBOX": True/False,
-}
-```
+| Env var | Purpose |
+| --- | --- |
+| `APNS_AUTH_KEY_PATH`, `APNS_AUTH_KEY_ID`, `APNS_TEAM_ID` | APNs token (`.p8`) credentials. APNs is configured only when `APNS_AUTH_KEY_PATH` is set. |
+| `APNS_TOPIC` | iOS bundle id. |
+| `APNS_USE_SANDBOX` | `True` or `False`. Defaults to `DEBUG` (`True` in dev, `False` in live). Development builds need `True`, TestFlight and store builds `False`. |
+| `FIREBASE_CREDENTIALS_PATH` | Firebase service account JSON; sets `FCM_FIREBASE_APP`. |
+
+`UPDATE_ON_DUPLICATE_REG_ID` is always `True`. With no env vars set the app still boots; sending to a platform without credentials fails inside `send_push_notification`, which logs the exception (`logger.exception`) and continues with the next platform.
+
+The four APNs vars (`APNS_AUTH_KEY_PATH`, `APNS_AUTH_KEY_ID`, `APNS_TEAM_ID`, `APNS_TOPIC`) go together. Because `UPDATE_ON_DUPLICATE_REG_ID` is `True`, the legacy create routes now reassign a token that already exists to the requesting user instead of failing. For the Expo mobile app setup (Firebase, APNs key, EAS, QA) see [`apps/mobile/PUSH_NOTIFICATIONS.md`](../../../baseapp-frontend-template/apps/mobile/PUSH_NOTIFICATIONS.md) in the frontend template.
 
 You can get more details about this settings dict at the [django-push-notifications oficial repository](https://github.com/jazzband/django-push-notifications?tab=readme-ov-file#settings-list).
 
-3 - Make sure your `urls.py` main file loads routes from the plugin_registry. The following push-notifications endpoints will be loaded automatically when `push_notifications` is installed:
-- "push-notifications/apns": push_notifications.api.rest_framework.APNSDeviceAuthorizedViewSet
-- "push-notifications/gcm": push_notifications.api.rest_framework.GCMDeviceAuthorizedViewSet
-- "push-notifications/wns": push_notifications.api.rest_framework.WNSDeviceAuthorizedViewSet
-- "push-notifications/web": push_notifications.api.rest_framework.WebPushDeviceAuthorizedViewSet
+3 - Make sure your `urls.py` main file loads routes from the plugin_registry. The following endpoints are loaded automatically (under `v1/`) when `push_notifications` is installed:
+
+- `POST push-notifications/devices` (`push_device_register`), authenticated. Body: `{"platform": "ios" | "android", "registration_id": "<token>", "name": "<optional>"}`. Upserts by `registration_id` (`ios` -> `APNSDevice`, `android` -> `GCMDevice` with `cloud_message_type="FCM"`), sets `user` to the requester and `active=True`; a row owned by another user is reassigned. Returns `200` `{"registration_id", "platform", "active": true}`.
+- `DELETE push-notifications/devices/<registration_id>` (`push_device_unregister`), authenticated. Deletes the requester's matching APNS/GCM rows and always returns `204` (idempotent; other users' rows are untouched).
+- Legacy create routes, kept for backward compatibility: `push-notifications/apns`, `gcm`, `wns`, `web` (django-push-notifications `*AuthorizedViewSet`).
+
+### Push behavior and payload contract
+
+- `NotificationService` never queues a push to a recipient who is one of the sender's users (self-push guard). The in-app notification and the email still go out.
+- Only devices with `active=True` receive pushes.
+- The push `extra` payload always has the keys `notification_id`, `verb`, `url`, `profile_id`. Values are strings or `null`; `url` is an app path (`/...` with optional `?query`), never a full URL. On Android, keys whose value is `null` are omitted (firebase-admin rejects `None`), so clients must treat a missing key as `null`.
+- Android notification channel ids: `chats` (importance HIGH), `social` (DEFAULT), `default` (DEFAULT).
 
 ## How to send a notification
 

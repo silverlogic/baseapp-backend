@@ -70,3 +70,7 @@ msgstr "metadatos de reacción"
 #, python-brace-format
 msgid "{user} reacted to your post."
 msgstr "{user} reaccionó a tu publicación."
+
+#: notifications.py
+msgid "Reacted to your post."
+msgstr "Reaccionó a tu publicación."

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-12 15:27+0000\n"
+"POT-Creation-Date: 2026-12-01 22:43+0000\n"
 "PO-Revision-Date: 2026-10-12 15:10+0000\n"
 "Last-Translator: BaseApp i18n <dev@tsl.io>\n"
 "Language-Team: Portuguese (Brazil)\n"
@@ -117,8 +117,18 @@ msgstr "{user} respondeu ao seu comentário."
 
 #: notifications.py
 #, python-brace-format
+msgid "Replied: \"{snippet}\""
+msgstr "Respondeu: \"{snippet}\""
+
+#: notifications.py
+#, python-brace-format
 msgid "{user} left a new comment."
 msgstr "{user} deixou um novo comentário."
+
+#: notifications.py
+#, python-brace-format
+msgid "Commented: \"{snippet}\""
+msgstr "Comentou: \"{snippet}\""
 
 #: validators.py
 msgid ""
