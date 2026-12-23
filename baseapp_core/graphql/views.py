@@ -17,6 +17,9 @@ try:
 except ModuleNotFoundError:
     sentry_sdk = None
 
+# The message graphene-django's `parse_body` answers a body that isn't valid JSON with.
+INVALID_JSON_BODY_MESSAGE = "POST body sent invalid JSON."
+
 
 @contextmanager
 def sentry_graphql_span(operation_name, operation_type) -> Generator[None, None, None]:
@@ -70,12 +73,24 @@ class GraphQLView(GrapheneGraphQLView):
                 )
 
     def parse_body(self, request) -> dict[str, Any] | list[dict[str, Any]]:
-        """Handle multipart request spec for multipart/form-data"""
-        content_type = self.get_content_type(request)
-        if content_type == "multipart/form-data" and "operations" in request.POST:
-            operations = json.loads(request.POST.get("operations", "{}"))
-            files_map = json.loads(request.POST.get("map", "{}"))
-            from graphene_file_upload.utils import place_files_in_operations
+        """Handle multipart request spec for multipart/form-data.
 
-            return place_files_in_operations(operations, files_map, request.FILES)
-        return super(GraphQLView, self).parse_body(request)
+        A body that can't be decoded is a client mistake, so it gets the same 400 graphene-django
+        answers for invalid JSON instead of escaping as a 500. graphene-django only catches
+        `ValueError` and `TypeError`, so JSON nested deeper than the recursion limit (a
+        `RecursionError`) and invalid JSON in the multipart `operations` / `map` fields used to
+        crash the view.
+        """
+        content_type = self.get_content_type(request)
+        try:
+            if content_type == "multipart/form-data" and "operations" in request.POST:
+                operations = json.loads(request.POST.get("operations", "{}"))
+                files_map = json.loads(request.POST.get("map", "{}"))
+            else:
+                return super(GraphQLView, self).parse_body(request)
+        except (RecursionError, ValueError):
+            raise HttpError(HttpResponseBadRequest(INVALID_JSON_BODY_MESSAGE))
+
+        from graphene_file_upload.utils import place_files_in_operations
+
+        return place_files_in_operations(operations, files_map, request.FILES)
