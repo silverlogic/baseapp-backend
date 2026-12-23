@@ -3,7 +3,7 @@ import operator
 import traceback
 from datetime import timedelta
 from functools import reduce
-from typing import Callable, Iterable, Optional
+from typing import Iterable, Optional
 
 from celery import shared_task
 from django.conf import settings
@@ -16,12 +16,21 @@ from djmail.models import Message
 
 from .attachments import delete_stored_attachments
 from .models import get_email_log_model
-from .services import close_connection, deliver_message, open_connection, record_failure
+from .services import (
+    close_connection,
+    deliver_message,
+    fail_messages,
+    for_each_claimed,
+    get_transport,
+    open_connection,
+)
 from .status import status_from_djmail
 
 logger = logging.getLogger(__name__)
 
 CHUNK_SIZE = 100
+
+DEFAULT_RETRY_MAX_AGE_DAYS = 7
 
 
 def _chunks(values: list, size: int = CHUNK_SIZE) -> Iterable[list]:
@@ -29,49 +38,21 @@ def _chunks(values: list, size: int = CHUNK_SIZE) -> Iterable[list]:
         yield values[start : start + size]
 
 
-def _for_each_claimed(uuids: list[str], eligible: Q, action: Callable[[Message], int]) -> int:
-    """
-    Run ``action`` on each message of ``uuids``, in order, that is still ``eligible``,
-    holding its row lock until ``action`` has saved the outcome. A message another worker
-    holds is skipped, and one it has dealt with meanwhile is no longer eligible, so
-    overlapping runs never send the same message twice. The ids are collected up front
-    because delivering changes the status the caller filtered on.
-    """
-    done = 0
-    for uuid in uuids:
-        with transaction.atomic():
-            message = (
-                Message.objects.select_for_update(skip_locked=True)
-                .filter(eligible, uuid=uuid)
-                .first()
-            )
-            if message is not None:
-                done += action(message)
-    return done
-
-
-def _fail(uuids: list[str], eligible: Q, error: str) -> None:
-    def fail(message: Message) -> int:
-        record_failure(message, error)
-        return 0
-
-    _for_each_claimed(uuids, eligible, fail)
-
-
 def _deliver(uuids: list[str], eligible: Q) -> int:
     """
-    Deliver the djmail messages ``uuids`` in order through ``DJMAIL_REAL_BACKEND``. When
-    the transport cannot be reached they are all marked failed instead.
+    Deliver the djmail messages ``uuids`` in order through the transport (see
+    ``services.get_transport``). When the transport cannot be reached they are all marked
+    failed instead, without counting an attempt.
     """
     if not uuids:
         return 0
-    connection = djmail_core._get_real_backend()
+    connection = get_transport()
     error = open_connection(connection)
     if error:
-        _fail(uuids, eligible, error)
+        fail_messages(uuids, eligible, error)
         return 0
     try:
-        return _for_each_claimed(
+        return for_each_claimed(
             uuids, eligible, lambda message: deliver_message(message, connection)
         )
     finally:
@@ -99,7 +80,7 @@ def enqueue_messages(message_uuids: list[str]) -> None:
         send_queued_messages.delay(message_uuids)
     except Exception:
         logger.exception("Could not queue %s email(s) for delivery", len(message_uuids))
-        _fail(list(message_uuids), Q(status=Message.STATUS_DRAFT), traceback.format_exc())
+        fail_messages(list(message_uuids), Q(status=Message.STATUS_DRAFT), traceback.format_exc())
 
 
 def _stale_drafts() -> list[str]:
@@ -122,16 +103,76 @@ def _stale_drafts() -> list[str]:
     )
 
 
+def valid_retry_max_age_days(days: object) -> bool:
+    """A value ``BASEAPP_EMAIL_LOG_RETRY_MAX_AGE_DAYS`` accepts: a positive integer, or -1."""
+    return isinstance(days, int) and not isinstance(days, bool) and (days > 0 or days == -1)
+
+
+def retry_max_age() -> Optional[timedelta]:
+    """
+    How old a message can be and still be sent by ``retry_failed_emails``:
+    ``BASEAPP_EMAIL_LOG_RETRY_MAX_AGE_DAYS`` (default 7), or ``None`` for no limit (``-1``).
+    An invalid value is logged (the ``baseapp_email_log.W004`` check reports it) and the
+    default applies.
+    """
+    days = getattr(settings, "BASEAPP_EMAIL_LOG_RETRY_MAX_AGE_DAYS", DEFAULT_RETRY_MAX_AGE_DAYS)
+    if not valid_retry_max_age_days(days):
+        logger.error(
+            "BASEAPP_EMAIL_LOG_RETRY_MAX_AGE_DAYS is %r, not a positive number of days or -1; "
+            "using %s",
+            days,
+            DEFAULT_RETRY_MAX_AGE_DAYS,
+        )
+        days = DEFAULT_RETRY_MAX_AGE_DAYS
+    return None if days == -1 else timedelta(days=days)
+
+
+def _too_old_for_retry(prefix: str = "") -> Optional[Q]:
+    """
+    Messages created longer ago than ``retry_max_age`` (``prefix`` reaches them from
+    another model), or ``None`` without a limit.
+    """
+    max_age = retry_max_age()
+    if max_age is None:
+        return None
+    return Q(**{f"{prefix}created_at__lt": timezone.now() - max_age})
+
+
+def _retryable(max_retries: int) -> Q:
+    """Messages ``retry_failed_emails`` sends: pending, or failed and within the retries."""
+    return Q(status=Message.STATUS_PENDING) | Q(
+        status=Message.STATUS_FAILED, retry_count__lte=max_retries
+    )
+
+
+def _discard_too_old(max_retries: int) -> int:
+    """
+    Discard the messages the retry task would send, and the logged drafts it would
+    recover, that are past ``retry_max_age``: sent this late they would confuse more than
+    help. They read as ``discarded`` rather than queued or failed forever, and can still be
+    resent by hand.
+    """
+    too_old = _too_old_for_retry()
+    if too_old is None:
+        return 0
+    waiting = _retryable(max_retries)
+    if getattr(settings, "BASEAPP_EMAIL_LOG_STALE_DRAFT_MINUTES", 30) is not None:
+        waiting |= Q(status=Message.STATUS_DRAFT, email_log__isnull=False)
+    return Message.objects.filter(waiting, too_old).update(status=Message.STATUS_DISCARDED)
+
+
 @shared_task
 def retry_failed_emails() -> int:
     """
     djmail's periodic pass, with transport errors counted as failures: discard failed
-    messages past ``DJMAIL_MAX_RETRY_NUMBER``, then send the pending low-priority messages,
+    messages past ``DJMAIL_MAX_RETRY_NUMBER`` and messages past
+    ``BASEAPP_EMAIL_LOG_RETRY_MAX_AGE_DAYS``, then send the pending low-priority messages,
     the logged drafts whose delivery was never attempted, and the remaining failed ones,
     over one connection. Returns the number of messages sent.
     """
     max_retries = getattr(settings, "DJMAIL_MAX_RETRY_NUMBER", 3)
     discarded = djmail_core._mark_discarded_messages()
+    discarded_too_old = _discard_too_old(max_retries)
 
     # Collected before anything is attempted, so a message failing now is retried next run.
     pending = list(
@@ -144,12 +185,20 @@ def retry_failed_emails() -> int:
         .order_by("-priority", "created_at")
         .values_list("uuid", flat=True)
     )
-    eligible = Q(status__in=[Message.STATUS_PENDING, Message.STATUS_DRAFT]) | Q(
-        status=Message.STATUS_FAILED, retry_count__lte=max_retries
-    )
+    eligible = Q(status=Message.STATUS_DRAFT) | _retryable(max_retries)
+    too_old = _too_old_for_retry()
+    if too_old is not None:
+        # Re-checked on each message: one that grows too old during the run is not sent.
+        eligible &= ~too_old
     sent = _deliver(pending + _stale_drafts() + failed, eligible)
 
-    logger.info("Email retry: %s sent, %s discarded after %s retries", sent, discarded, max_retries)
+    logger.info(
+        "Email retry: %s sent, %s discarded after %s retries, %s discarded as too old",
+        sent,
+        discarded,
+        max_retries,
+        discarded_too_old,
+    )
     return sent
 
 
@@ -190,8 +239,36 @@ def _holding_content(queryset: QuerySet) -> QuerySet:
         Q(message__isnull=False)
         | ~Q(context={})
         | ~Q(delivery_body_text="")
+        | ~Q(delivery_error="")
         | Q(_attachments_text__contains='"path"')
     )
+
+
+def _waiting_for_delivery(prefix: str = "") -> Q:
+    """
+    Messages still to be sent by the worker or the retry task: drafts, pending, and failed
+    within ``DJMAIL_MAX_RETRY_NUMBER``, unless past ``retry_max_age``, after which the
+    retry task discards them. ``prefix`` reaches the message from another model.
+    """
+    max_retries = getattr(settings, "DJMAIL_MAX_RETRY_NUMBER", 3)
+    waiting = Q(**{f"{prefix}status__in": [Message.STATUS_DRAFT, Message.STATUS_PENDING]}) | Q(
+        **{f"{prefix}status": Message.STATUS_FAILED, f"{prefix}retry_count__lte": max_retries}
+    )
+    too_old = _too_old_for_retry(prefix)
+    return waiting & ~too_old if too_old is not None else waiting
+
+
+def _delete_messages(uuids: list[str]) -> int:
+    """
+    Delete the djmail messages ``uuids`` in chunks, loading only their keys: ``data``
+    holds the pickled email with its attachments, and a plain ``delete()`` would load it
+    (the log's link to the message is ``SET_NULL``, so Django collects the rows first).
+    """
+    deleted = 0
+    for chunk in _chunks(uuids):
+        _, per_model = Message.objects.filter(uuid__in=chunk).only("uuid").delete()
+        deleted += per_model.get(Message._meta.label, 0)
+    return deleted
 
 
 def _delete_rows(EmailLog: type, ids: list) -> int:
@@ -202,7 +279,7 @@ def _delete_rows(EmailLog: type, ids: list) -> int:
             _, per_model = EmailLog.objects.filter(pk__in=chunk).delete()
             deleted += per_model.get(EmailLog._meta.label, 0)
             message_ids = [row["message_id"] for row in rows if row["message_id"]]
-            Message.objects.filter(uuid__in=message_ids).delete()
+            Message.objects.filter(uuid__in=message_ids).only("uuid").delete()
         for row in rows:
             delete_stored_attachments(row["attachments"])
     return deleted
@@ -241,13 +318,14 @@ def _scrub_rows(EmailLog: type, ids: list) -> int:
                     "uuid", "subject", "from_email", "status", "sent_at"
                 )
             }
-            Message.objects.filter(uuid__in=message_ids).delete()
+            Message.objects.filter(uuid__in=message_ids).only("uuid").delete()
             now = timezone.now()
             for row in rows:
                 EmailLog.objects.filter(pk=row["pk"]).update(
                     **_summary(messages.get(row["message_id"])),
                     context={},
                     delivery_body_text="",
+                    delivery_error="",
                     attachments=[
                         {key: value for key, value in entry.items() if key != "path"}
                         for entry in row["attachments"] or []
@@ -275,8 +353,13 @@ def purge_email_logs(
     With neither set, nothing is purged.
 
     Rows with an idempotency key are scrubbed rather than deleted, so their keys keep
-    blocking duplicate sends: their djmail message, stored attachments, context and channel
-    text are removed. ``BASEAPP_EMAIL_LOG_PURGE_IDEMPOTENT`` deletes them instead.
+    blocking duplicate sends: their djmail message, stored attachments, context, channel
+    text and channel error are removed. ``BASEAPP_EMAIL_LOG_PURGE_IDEMPOTENT`` deletes them
+    instead.
+
+    Emails still waiting for delivery (queued, or failed with retries left) are kept,
+    whatever their age, until they are sent or discarded; the retry task discards them
+    once past ``BASEAPP_EMAIL_LOG_RETRY_MAX_AGE_DAYS``.
 
     Returns the counts ``{"deleted", "scrubbed", "unlogged_messages"}``. With ``dry_run``
     nothing is changed and the counts are what would be purged.
@@ -293,7 +376,9 @@ def purge_email_logs(
         return counts
 
     EmailLog = get_email_log_model()
-    logs = EmailLog.objects.filter(expired)
+    logs = EmailLog.objects.filter(expired).exclude(
+        Q(message__isnull=False) & _waiting_for_delivery("message__")
+    )
     to_scrub = EmailLog.objects.none()
     if not getattr(settings, "BASEAPP_EMAIL_LOG_PURGE_IDEMPOTENT", False):
         to_scrub = _holding_content(logs.filter(idempotency_key__isnull=False))
@@ -301,7 +386,10 @@ def purge_email_logs(
     unlogged = Message.objects.none()
     if older_than_days is not None:
         cutoff = timezone.now() - timedelta(days=older_than_days)
-        unlogged = Message.objects.filter(created_at__lt=cutoff, email_log__isnull=True)
+        unlogged = Message.objects.filter(created_at__lt=cutoff, email_log__isnull=True).exclude(
+            # Plain djmail drafts are never sent by the retry task: those go.
+            _waiting_for_delivery() & ~Q(status=Message.STATUS_DRAFT)
+        )
 
     if dry_run:
         counts.update(
@@ -311,7 +399,7 @@ def purge_email_logs(
 
     counts["deleted"] = _delete_rows(EmailLog, list(logs.values_list("pk", flat=True)))
     counts["scrubbed"] = _scrub_rows(EmailLog, list(to_scrub.values_list("pk", flat=True)))
-    counts["unlogged_messages"], _ = unlogged.delete()
+    counts["unlogged_messages"] = _delete_messages(list(unlogged.values_list("uuid", flat=True)))
     logger.info(
         "Purged %(deleted)s email log rows, scrubbed %(scrubbed)s kept for their idempotency "
         "key, and purged %(unlogged_messages)s unlogged djmail messages",

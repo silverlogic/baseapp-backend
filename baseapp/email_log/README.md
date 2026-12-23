@@ -39,7 +39,25 @@ EMAIL_BACKEND = "baseapp.email_log.backends.EmailBackend"
 DJMAIL_REAL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 ```
 
-Then `python manage.py migrate baseapp_email_log`.
+Then `python manage.py migrate baseapp_email_log`. Without `DJMAIL_REAL_BACKEND`, djmail
+delivers through its default, the console backend, so emails are printed rather than sent;
+the `baseapp_email_log.W003` system check warns about it.
+
+### Installing on a project with history
+
+The retry task (see [Retry and retention](#retry-and-retention)) sends every djmail message
+still pending or failed, logged or not, so turning it on can send emails left behind long
+ago, if the project never scheduled djmail's own retry. By default it only sends messages
+created in the last 7 days (`BASEAPP_EMAIL_LOG_RETRY_MAX_AGE_DAYS`) and discards older ones.
+Before raising that limit, or setting it to `-1`, check what is waiting:
+
+```python
+from djmail.models import Message
+
+Message.objects.filter(status__in=[Message.STATUS_PENDING, Message.STATUS_FAILED]).order_by(
+    "created_at"
+)
+```
 
 Nothing else changes for code that sends email: `send_mail`, `EmailMessage.send()`,
 `TemplateMail` and every BaseApp package keep working, and each email they send now gets a
@@ -118,7 +136,10 @@ log = get_email_log(email)  # the row written for it
 
 `context` is stored as JSON; values JSON cannot hold (model instances, ...) are stored as
 their `str()`, with a warning logged, so a renderer re-rendering from it gets the string:
-pass primary keys or plain dicts instead. Keep secrets such as one-time tokens out of it, or
+pass primary keys or plain dicts instead. The same goes for what the database's JSON
+cannot hold: keys become strings, NaN and infinity are stored as `"nan"` and `"inf"`, and
+NUL characters are dropped. A context that still cannot be stored (a circular reference)
+is logged and stored as `{}`: it never stops the email. Keep secrets such as one-time tokens out of it, or
 set a retention (see below), which clears it with the rest of the row's content: the context
 is kept only so the message can be re-rendered.
 
@@ -140,9 +161,17 @@ A key attached with `attach_log_metadata(email, idempotency_key=...)` is honoure
 backends too: an email whose key is taken is not sent (`get_email_log(email)` is the
 existing row).
 
+Keys are unique across every channel: an email and an SMS logged with the same key are one
+event, and the second one is not sent. When one event goes out on several channels, put the
+channel in the key (`f"order-{order.pk}-email"`, `f"order-{order.pk}-sms"`).
+
 `send_logged` logs whatever `EMAIL_BACKEND` is: with a non-logging backend (the test
 runner's locmem backend, an SMTP backend) it sends through that backend as transport; with
-plain djmail backends it uses their logging counterpart.
+plain djmail backends it uses their logging counterpart. A `connection` passed to
+`send_logged`, or else the one set on the email (`EmailMessage(..., connection=...)`), is
+used the same way. Retries don't use it: the retry task delivers through
+`DJMAIL_REAL_BACKEND`, or through `EMAIL_BACKEND` when that is a plain transport and
+`DJMAIL_REAL_BACKEND` is not set.
 
 ## Transport errors
 
@@ -157,8 +186,17 @@ fails when the connection opens, before any message is handed to it, and djmail 
 exception reach the caller): every message of the call is marked `failed` with the
 connection error, and `send()` returns. With `CeleryEmailBackend`, the worker does the same,
 and a broker that cannot take the task marks the queued messages `failed` instead of
-raising after the caller's transaction committed. The retry task sends them all once the
-transport is back.
+raising after the caller's transaction committed. These failures don't count towards
+`DJMAIL_MAX_RETRY_NUMBER`, since the message was never handed to the transport, so an
+outage does not use up the retries: the retry task sends them once the transport is back,
+as long as they are not older than `BASEAPP_EMAIL_LOG_RETRY_MAX_AGE_DAYS`. A transport that
+only connects when sending (most HTTP API backends) reports an outage per message, and
+those attempts count.
+
+A message djmail cannot read back (its pickle is empty or broken) is marked `failed` too,
+and discarded once out of retries, so it does not stop the messages after it. A logged
+message with an empty pickle, such as a row imported from an older outbox, is first rebuilt
+from its row, as `email_message_for` does.
 
 `EmailBackend` sends inside the caller's transaction, as djmail's does: if the caller then
 rolls back, the email is already out but its message, row and idempotency key are gone.
@@ -230,6 +268,11 @@ recipients and keeps cc and bcc:
 copy = resend(log, to=["new-address@example.com"], sent_by=request.user)
 ```
 
+When the original has not gone out yet (it is queued, or failed and waiting for a retry),
+a resend to all its To recipients replaces it: the original is marked `discarded`, so the
+retry task does not deliver it as well, and the new message has retries of its own. A
+resend to other addresses leaves the original as it is.
+
 To re-render from the template and stored context instead, configure a renderer:
 
 ```python
@@ -255,10 +298,13 @@ email = email_message_for(log)  # a django.core.mail.EmailMessage
 
 `ResendError` is raised for rows of other channels, for an empty `to`, for rows the purge
 scrubbed (their `scrubbed_at` is set; with a renderer too, since their context is gone),
-when the djmail message is gone and there is no renderer, and when the email is rebuilt
-and an attachment the row lists cannot be read.
+when the djmail message is gone and there is no renderer, when the renderer raises (the
+error is logged), and when the email is rebuilt and an attachment the row lists cannot be
+read. Its messages are translatable, as the admin shows them.
 
-The admin offers the same as a "Resend the selected emails" action.
+The admin offers the same as a "Resend the selected emails" action. It reports each row
+that cannot be resent, and each new email that failed to send, as a warning, and goes on
+with the others.
 
 ## Other channels
 
@@ -284,25 +330,34 @@ Two Celery tasks, contributed to the plugin registry's beat schedules:
 
 | Task | Default schedule | What it does |
 |---|---|---|
-| `baseapp.email_log.tasks.retry_failed_emails` | every 15 minutes | djmail's periodic pass: discard messages that failed more than `DJMAIL_MAX_RETRY_NUMBER` (default 3) times, then send pending low-priority messages and retry the other failed ones. Covers every djmail message, logged or not. It also sends logged messages still drafts `BASEAPP_EMAIL_LOG_STALE_DRAFT_MINUTES` after they were written (a Celery task that was lost, a process that died before queueing it). |
+| `baseapp.email_log.tasks.retry_failed_emails` | every 15 minutes | djmail's periodic pass: discard messages that failed more than `DJMAIL_MAX_RETRY_NUMBER` (default 3) times, and messages created more than `BASEAPP_EMAIL_LOG_RETRY_MAX_AGE_DAYS` (default 7) ago, then send pending low-priority messages and retry the other failed ones. Covers every djmail message, logged or not. It also sends logged messages still drafts `BASEAPP_EMAIL_LOG_STALE_DRAFT_MINUTES` after they were written (a Celery task that was lost, a process that died before queueing it). |
 | `baseapp.email_log.tasks.purge_email_logs` | daily | Delete rows older than the retention with their djmail messages and stored attachments, plus djmail messages that old with no row, and scrub old rows that hold an idempotency key. No-op while no retention is set (the default). |
 
 Each message is locked while it is delivered and skipped if it is no longer eligible, so a
-retry run overlapping another run, or the Celery worker, never sends a message twice. A
-message is attempted at most once per run: one that fails is retried by the next run.
+retry run overlapping another run, the Celery worker or a long `EmailBackend` batch, never
+sends a message twice. A message is attempted at most once per run: one that fails is
+retried by the next run.
+
+Messages older than `BASEAPP_EMAIL_LOG_RETRY_MAX_AGE_DAYS` are not sent by the retry task:
+it marks them `discarded`, so they don't read as queued or failed forever. They can still be
+resent by hand. `-1` removes the limit: any email is sent, whatever its age.
 
 The purge deletes every djmail message older than the retention, including messages sent
-before the log was installed or through plain djmail, which have no row.
+before the log was installed or through plain djmail, which have no row. Emails still
+waiting for delivery are kept, whatever their age, until they are sent or discarded: queued
+or held ones, and failed ones with retries left, as long as they are not past
+`BASEAPP_EMAIL_LOG_RETRY_MAX_AGE_DAYS`. Drafts plain djmail left behind are purged, since
+nothing sends them.
 
 Rows with an idempotency key are not deleted, so their keys keep blocking duplicate sends.
 They are scrubbed instead: their djmail message and stored attachments are deleted (the
-row's `message` becomes empty), and their context and channel text are cleared. Who, what
+row's `message` becomes empty), and their context, channel text and channel error are cleared. Who, what
 and when remain: recipients, template, category, related object, sender, the attachment
 names and sizes, the key, `created` and `modified`, and, copied from the djmail message
 before it is deleted, the subject, from address, status and sent date (in
 `delivery_subject`, `delivery_from_email`, `delivery_status` and `delivered_at`, which the
 `subject`, `from_email`, `status` and `sent_at` properties read). Bodies, attachments' content
-and the transport error are gone. `scrubbed_at` records when, and such a row can no longer
+and the transport error (`delivery_error` too, for other channels) are gone. `scrubbed_at` records when, and such a row can no longer
 be resent. `BASEAPP_EMAIL_LOG_PURGE_IDEMPOTENT = True` deletes
 them like any other row.
 
@@ -365,6 +420,7 @@ project scheduled it, since it would leave transport errors uncounted.
 | `BASEAPP_EMAIL_LOG_RETENTION_DAYS_BY_CATEGORY` | `{}` | `{category: days}`, a shorter retention for some categories; applies also while `BASEAPP_EMAIL_LOG_RETENTION_DAYS` is `None`; `None` days means no retention of its own |
 | `BASEAPP_EMAIL_LOG_PURGE_IDEMPOTENT` | `False` (scrub them) | Let the purge delete rows holding an idempotency key instead of scrubbing them |
 | `BASEAPP_EMAIL_LOG_STALE_DRAFT_MINUTES` | `30` | Age after which `retry_failed_emails` sends a logged message still a draft; `None` leaves drafts alone |
+| `BASEAPP_EMAIL_LOG_RETRY_MAX_AGE_DAYS` | `7` | Age in days after which `retry_failed_emails` stops sending a message (pending, failed or a lost draft) and discards it; `-1` for no limit. Another value is reported by the `baseapp_email_log.W004` check, and the default applies |
 | `BASEAPP_EMAIL_LOG_RENDERER` | `None` | Callable or dotted path re-rendering a template on resend |
 | `DJMAIL_REAL_BACKEND`, `DJMAIL_MAX_RETRY_NUMBER` | djmail's | Unchanged meaning |
 

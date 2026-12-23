@@ -5,6 +5,7 @@ import pytest
 from django.contrib.contenttypes.models import ContentType
 from django.core import mail
 from django.core.mail import EmailMessage, get_connection, send_mail
+from django.core.mail.backends.base import BaseEmailBackend
 from djmail.models import Message
 
 import baseapp_core.tests.factories as f
@@ -13,6 +14,7 @@ from baseapp.email_log.backends import EmailBackend
 from baseapp.email_log.models import get_email_log_model
 from baseapp.email_log.services import METADATA_ATTR, attach_log_metadata, get_email_log
 
+from .conftest import LOCMEM_BACKEND
 from .helpers import make_email
 
 EmailLog = get_email_log_model()
@@ -247,3 +249,111 @@ def test_context_values_json_cannot_hold_are_stored_as_strings_with_a_warning(ca
 
     assert get_email_log(email).context == {"invoice": "Invoice 7", "number": 7}
     assert "holds a Invoice" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "context, stored",
+    [
+        ({"n": float("nan"), "i": float("inf")}, {"n": "nan", "i": "inf"}),
+        ({"s": "a\x00b", "k\x00": 1}, {"s": "ab", "k": 1}),
+        ({(1, 2): "x", 3: "y", None: "z"}, {"(1, 2)": "x", "3": "y", "null": "z"}),
+        ({"nested": [{"bad": float("-inf")}]}, {"nested": [{"bad": "-inf"}]}),
+    ],
+)
+def test_context_values_the_database_cannot_hold_do_not_block_the_email(
+    context: dict, stored: dict
+) -> None:
+    email = attach_log_metadata(make_email(), context=context)
+
+    assert email.send() == 1
+
+    log = get_email_log(email)
+    log.refresh_from_db()
+    assert log.context == stored
+    assert log.status == "sent"
+
+
+def test_a_context_that_cannot_be_stored_is_stored_empty(caplog) -> None:
+    circular: dict = {}
+    circular["self"] = circular
+    email = attach_log_metadata(make_email(), context=circular)
+
+    assert email.send() == 1
+
+    log = get_email_log(email)
+    log.refresh_from_db()
+    assert log.context == {}
+    assert "Could not store the email log context" in caplog.text
+
+
+def test_send_logged_uses_the_connection_set_on_the_email() -> None:
+    from baseapp.email_log.services import send_logged
+
+    from .helpers import FailingBackend
+
+    custom = get_connection(LOCMEM_BACKEND)
+    log = send_logged(make_email(connection=custom), idempotency_key="tenant-1")
+    assert log.status == "sent"
+    assert len(mail.outbox) == 1
+
+    # The email's own connection is the transport, not DJMAIL_REAL_BACKEND.
+    log = send_logged(make_email(connection=FailingBackend()), idempotency_key="tenant-2")
+    log.refresh_from_db()
+    assert log.status == "failed"
+    assert len(mail.outbox) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_retry_during_a_long_sync_batch_does_not_send_twice(settings) -> None:
+    """
+    A batch outlasting BASEAPP_EMAIL_LOG_STALE_DRAFT_MINUTES: the retry task takes its
+    remaining drafts for lost ones. Each is delivered once, by whoever claims it first.
+    """
+    import threading
+
+    from django.db import connection as db_connection
+
+    from baseapp.email_log.tasks import retry_failed_emails
+
+    # Every draft counts as lost at once, as if the batch had taken longer than that.
+    settings.BASEAPP_EMAIL_LOG_STALE_DRAFT_MINUTES = 0
+    settings.DJMAIL_REAL_BACKEND = "baseapp.email_log.tests.test_backend.RetryDuringSendBackend"
+    RetryDuringSendBackend.retry_sent = []
+
+    def run_retry() -> None:
+        # The retry task in another process, while the batch is sending its first email.
+        def retry() -> None:
+            try:
+                RetryDuringSendBackend.retry_sent.append(retry_failed_emails())
+            finally:
+                db_connection.close()
+
+        worker = threading.Thread(target=retry)
+        worker.start()
+        worker.join(30)
+
+    RetryDuringSendBackend.on_first_send = run_retry
+    sent = get_connection().send_messages(
+        [make_email(subject="One"), make_email(subject="Two"), make_email(subject="Three")]
+    )
+
+    subjects = sorted(email.subject for email in mail.outbox)
+    assert subjects == ["One", "Three", "Two"]
+    # The retry sent the two the batch had not reached; the batch counts all three as sent.
+    assert RetryDuringSendBackend.retry_sent == [2]
+    assert sent == 3
+    assert set(Message.objects.values_list("status", flat=True)) == {Message.STATUS_SENT}
+
+
+class RetryDuringSendBackend(BaseEmailBackend):
+    """Delivers into ``mail.outbox``, running ``on_first_send`` during the first send."""
+
+    on_first_send = None
+    retry_sent: list = []
+
+    def send_messages(self, email_messages) -> int:
+        hook, RetryDuringSendBackend.on_first_send = RetryDuringSendBackend.on_first_send, None
+        if hook is not None:
+            hook()
+        mail.outbox.extend(email_messages)
+        return len(email_messages)

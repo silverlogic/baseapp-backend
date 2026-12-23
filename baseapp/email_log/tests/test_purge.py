@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from django.test import override_settings
 from django.utils import timezone
 from djmail.models import Message
 from freezegun import freeze_time
@@ -257,3 +258,108 @@ def test_resends_survive_their_purged_original(settings) -> None:
     copy.refresh_from_db()
     assert copy.resend_of is None
     assert copy.status == "sent"
+
+
+def _failed_days_ago(days: int, **kwargs: Any) -> "EmailLog":
+    with override_settings(DJMAIL_REAL_BACKEND="baseapp.email_log.tests.helpers.FailingBackend"):
+        log = _send_days_ago(days, **kwargs)
+    log.refresh_from_db()
+    assert log.status == "failed"
+    return log
+
+
+def test_emails_waiting_for_delivery_are_not_purged(settings) -> None:
+    settings.BASEAPP_EMAIL_LOG_RETENTION_DAYS = 1
+    settings.BASEAPP_EMAIL_LOG_RETRY_MAX_AGE_DAYS = 30
+    keyed = _failed_days_ago(2, idempotency_key="order-1", context={"a": 1})
+    failed = _failed_days_ago(2, idempotency_key=None)
+    held_email = make_email()
+    held_email.priority = Message.PRIORITY_LOW
+    with freeze_time(timezone.now() - timedelta(days=2)):
+        held = send_logged(held_email, idempotency_key=None)
+    sent = _send_days_ago(2, idempotency_key=None)
+
+    assert purge_email_logs(dry_run=True) == _counts(deleted=1)
+    assert purge_email_logs() == _counts(deleted=1)
+
+    assert set(EmailLog.objects.values_list("pk", flat=True)) == {keyed.pk, failed.pk, held.pk}
+    assert not EmailLog.objects.filter(pk=sent.pk).exists()
+    keyed.refresh_from_db()
+    assert keyed.scrubbed_at is None
+    assert keyed.context == {"a": 1}
+
+    # Sent once the transport is back: the key does not block it, the purge takes it next.
+    from baseapp.email_log.tasks import retry_failed_emails
+
+    assert retry_failed_emails() == 3
+    assert purge_email_logs() == _counts(deleted=2, scrubbed=1)
+
+
+def test_emails_out_of_retries_or_too_old_to_retry_are_purged(settings) -> None:
+    settings.BASEAPP_EMAIL_LOG_RETENTION_DAYS = 1
+    settings.DJMAIL_MAX_RETRY_NUMBER = 3
+    too_old = _failed_days_ago(8, idempotency_key=None)
+    out_of_retries = _failed_days_ago(2, idempotency_key=None)
+    Message.objects.filter(uuid=out_of_retries.message_id).update(retry_count=4)
+    waiting = _failed_days_ago(2, idempotency_key=None)
+
+    assert purge_email_logs() == _counts(deleted=2)
+    assert list(EmailLog.objects.all()) == [waiting]
+    assert not EmailLog.objects.filter(pk__in=[too_old.pk, out_of_retries.pk]).exists()
+
+
+def test_unlogged_messages_waiting_for_delivery_are_not_purged(settings) -> None:
+    from djmail.backends.default import EmailBackend as DjmailBackend
+
+    settings.BASEAPP_EMAIL_LOG_RETENTION_DAYS = 1
+    with freeze_time(timezone.now() - timedelta(days=2)):
+        DjmailBackend().send_messages([make_email(subject=s) for s in ("Failed", "Draft", "Sent")])
+    Message.objects.filter(subject="Failed").update(status=Message.STATUS_FAILED, retry_count=0)
+    Message.objects.filter(subject="Draft").update(status=Message.STATUS_DRAFT)
+
+    # Plain djmail drafts are never sent by the retry task, so they go.
+    assert purge_email_logs() == _counts(unlogged_messages=2)
+    assert list(Message.objects.values_list("subject", flat=True)) == ["Failed"]
+
+
+def test_purge_never_loads_djmails_pickles(settings) -> None:
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from djmail.backends.default import EmailBackend as DjmailBackend
+
+    settings.BASEAPP_EMAIL_LOG_RETENTION_DAYS = 30
+    email = make_email()
+    email.attach("big.bin", b"x" * 1000, "application/octet-stream")
+    with freeze_time(timezone.now() - timedelta(days=31)):
+        DjmailBackend().send_messages([email] * 101)
+    _send_days_ago(31, idempotency_key=None)
+    _send_days_ago(31, idempotency_key="k")
+
+    with CaptureQueriesContext(connection) as queries:
+        counts = purge_email_logs()
+
+    assert counts == _counts(deleted=1, scrubbed=1, unlogged_messages=101)
+    reads_data = [
+        query["sql"]
+        for query in queries.captured_queries
+        if query["sql"].startswith("SELECT") and '"djmail_message"."data"' in query["sql"]
+    ]
+    assert reads_data == []
+    # The deleted row's message, the scrubbed row's, and the unlogged ones in two chunks.
+    deletes = [q for q in queries.captured_queries if q["sql"].startswith('DELETE FROM "djmail')]
+    assert len(deletes) == 4
+
+
+def test_scrub_clears_the_channel_error(settings) -> None:
+    settings.BASEAPP_EMAIL_LOG_RETENTION_DAYS = 30
+    with freeze_time(timezone.now() - timedelta(days=31)):
+        sms = log_channel_message(channel="sms", to="+1", body_text="x", idempotency_key="sms-1")
+        sms.mark_delivery("failed", error="Carrier rejected +1: 'Your code is 123456'")
+    # Only the error is left to remove.
+    EmailLog.objects.filter(pk=sms.pk).update(delivery_body_text="")
+
+    assert purge_email_logs() == _counts(scrubbed=1)
+
+    sms.refresh_from_db()
+    assert sms.delivery_error == ""
+    assert sms.delivery_status == "failed"

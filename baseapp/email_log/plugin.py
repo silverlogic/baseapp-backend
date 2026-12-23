@@ -40,6 +40,9 @@ class EmailLogPlugin(BaseAppPlugin):
                 # draft (its delivery was never attempted, e.g. a lost Celery task); None
                 # leaves drafts alone.
                 "BASEAPP_EMAIL_LOG_STALE_DRAFT_MINUTES": 30,
+                # Days after which retry_failed_emails stops sending a message and discards
+                # it (failed, held or lost); -1 sends any email at any age.
+                "BASEAPP_EMAIL_LOG_RETRY_MAX_AGE_DAYS": 7,
                 # Callable (or dotted path) re-rendering a template on resend:
                 # (template, context) -> {"subject", "body_text", "body_html"}.
                 "BASEAPP_EMAIL_LOG_RENDERER": None,

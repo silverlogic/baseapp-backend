@@ -1,18 +1,22 @@
 import json
 import logging
+import math
 import sys
 import traceback
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any, Callable, Iterator, Optional
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Optional
 
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core.mail import EmailMessage, EmailMultiAlternatives, get_connection
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import IntegrityError, models, transaction
+from django.db.models import Q
 from django.utils.encoding import force_str
 from django.utils.module_loading import import_string
+from django.utils.translation import gettext_lazy as _
 from djmail import core as djmail_core
+from djmail import utils as djmail_utils
 from djmail.models import Message
 
 from .attachments import describe_attachments, read_attachment
@@ -29,6 +33,10 @@ logger = logging.getLogger(__name__)
 METADATA_ATTR = "baseapp_email_log_metadata"
 # The row the backend wrote for a message, set on the EmailMessage once it exists.
 LOG_ATTR = "baseapp_email_log"
+
+# djmail statuses of a message that is still to be delivered: a draft is being sent or
+# queued, a pending one waits for the periodic task, a failed one for its retry.
+WAITING_STATUSES = (Message.STATUS_DRAFT, Message.STATUS_PENDING, Message.STATUS_FAILED)
 
 
 class EmailLogError(Exception):
@@ -93,8 +101,47 @@ class _LenientJSONEncoder(DjangoJSONEncoder):
             return force_str(o)
 
 
+def _json_key(key: Any) -> str:
+    if isinstance(key, str):
+        return _json_text(key)
+    if key is None or isinstance(key, (bool, int, float)):
+        # As json.dumps writes them: None is "null", True is "true", 1 is "1".
+        return json.dumps(key)
+    return _json_text(force_str(key))
+
+
+def _json_text(text: str) -> str:
+    # PostgreSQL's jsonb holds neither NUL characters nor lone surrogates.
+    return str(text).replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
+
+
+def _storable(value: Any, encoder: _LenientJSONEncoder) -> Any:
+    if value is None or isinstance(value, (bool, int)):
+        return value
+    if isinstance(value, float):
+        # NaN and infinity are not JSON: stored as "nan", "inf" and "-inf".
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, str):
+        return _json_text(value)
+    if isinstance(value, dict):
+        return {_json_key(key): _storable(item, encoder) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_storable(item, encoder) for item in value]
+    return _storable(encoder.default(value), encoder)
+
+
 def _json_safe(value: Any) -> Any:
-    return json.loads(json.dumps(value, cls=_LenientJSONEncoder))
+    """
+    ``value`` as JSON the database stores: keys become strings, values JSON cannot hold
+    become strings (see ``_LenientJSONEncoder``), and NUL characters are dropped. The
+    context only serves to re-render the email, so when it still cannot be stored (a
+    circular reference, ...) it is logged and stored empty rather than stopping the send.
+    """
+    try:
+        return _storable(value, _LenientJSONEncoder())
+    except Exception:
+        logger.exception("Could not store the email log context; storing {} instead.")
+        return {}
 
 
 def _addresses(addresses: Any) -> list[str]:
@@ -224,15 +271,85 @@ def hold_low_priority(message: Message, priority: int) -> None:
     message.save(update_fields=["priority", "status"])
 
 
-def record_failure(message: Message, error: str) -> None:
+def record_failure(message: Message, error: str, *, count_attempt: bool = True) -> None:
     """
-    Mark ``message`` failed with ``error`` (a traceback) and count the attempt, so
-    ``status`` and ``error`` tell the truth and the retry task picks it up.
+    Mark ``message`` failed with ``error`` (a traceback), so ``status`` and ``error`` tell
+    the truth and the retry task picks it up. The attempt counts towards
+    ``DJMAIL_MAX_RETRY_NUMBER`` unless ``count_attempt`` is false: when the transport could
+    not be reached at all, which says nothing about the message itself.
     """
     message.exception = error
     message.status = Message.STATUS_FAILED
-    message.retry_count += 1
+    if count_attempt:
+        message.retry_count += 1
     message.save(update_fields=["exception", "status", "retry_count"])
+
+
+def for_each_claimed(uuids: Iterable[str], eligible: Q, action: Callable[[Message], int]) -> int:
+    """
+    Run ``action`` on each message of ``uuids``, in order, that is still ``eligible``,
+    holding its row lock until ``action`` has saved the outcome. A message another worker
+    holds is skipped, and one it has dealt with meanwhile is no longer eligible, so
+    overlapping deliveries (the sync backend, the Celery worker, the retry task) never send
+    the same message twice. Callers collect the ids up front, because delivering changes
+    the status they filtered on. Returns the sum of what ``action`` returned.
+    """
+    done = 0
+    for uuid in uuids:
+        with transaction.atomic():
+            message = (
+                Message.objects.select_for_update(skip_locked=True)
+                .filter(eligible, uuid=uuid)
+                .first()
+            )
+            if message is not None:
+                done += action(message)
+    return done
+
+
+def fail_messages(uuids: Iterable[str], eligible: Q, error: str) -> None:
+    """
+    Mark the messages of ``uuids`` still ``eligible`` failed with ``error``, without counting
+    an attempt: they were never handed to the transport (it could not be reached, or the
+    broker could not take their task).
+    """
+
+    def fail(message: Message) -> int:
+        record_failure(message, error, count_attempt=False)
+        return 0
+
+    for_each_claimed(uuids, eligible, fail)
+
+
+def is_logging_backend_path(path: str) -> bool:
+    """Whether the ``EMAIL_BACKEND`` dotted path stores messages in djmail itself."""
+    return path.startswith(("djmail.backends.", "baseapp.email_log.backends."))
+
+
+def _stores_in_djmail(path: str) -> bool:
+    if is_logging_backend_path(path):
+        return True
+    from djmail.backends.base import BaseEmailBackend as DjmailBaseBackend
+
+    from .backends import EmailLogBackendMixin
+
+    backend = import_string(path)
+    return issubclass(backend, (EmailLogBackendMixin, DjmailBaseBackend))
+
+
+def get_transport() -> Any:
+    """
+    The connection that delivers stored messages: ``DJMAIL_REAL_BACKEND`` when it is set.
+    Otherwise ``EMAIL_BACKEND``, when it is a plain transport (SMTP, an API backend, the
+    test runner's locmem) that ``send_logged`` and ``resend`` would use too. Otherwise
+    djmail's default, the console backend.
+    """
+    if getattr(settings, "DJMAIL_REAL_BACKEND", None):
+        return djmail_core._get_real_backend()
+    email_backend = getattr(settings, "EMAIL_BACKEND", "")
+    if email_backend and not _stores_in_djmail(email_backend):
+        return get_connection(backend=email_backend, fail_silently=False)
+    return djmail_core._get_real_backend()
 
 
 def open_connection(connection: Any) -> str:
@@ -259,6 +376,17 @@ def close_connection(connection: Any) -> None:
         logger.exception("Could not close the email connection")
 
 
+def _restore_pickle(message: Message) -> None:
+    """
+    Give a logged message without a pickle (a row imported from elsewhere) one, rebuilt
+    from its row (see ``email_message_for``), so djmail can send it.
+    """
+    log = getattr(message, "email_log", None)
+    if log is None:
+        return
+    message.data = djmail_utils.serialize_email_message(email_message_for(log))
+
+
 def deliver_message(message: Message, connection: Any) -> int:
     """
     Send a stored djmail message through the open ``connection`` with djmail's own
@@ -266,9 +394,19 @@ def deliver_message(message: Message, connection: Any) -> int:
 
     djmail records the traceback of an exception in ``Message.exception`` but leaves the
     status untouched (a draft stays a draft, so it is never retried) and does not count
-    the attempt. Here it goes through ``record_failure``.
+    the attempt. Here it goes through ``record_failure``. So does a message djmail cannot
+    unpickle, which djmail lets escape: it is failed and eventually discarded instead of
+    stopping every message after it.
     """
     message.exception = ""
+    try:
+        if not message.data:
+            _restore_pickle(message)
+        message.get_email_message()
+    except Exception:
+        logger.exception("Could not read the stored email %s", message.uuid)
+        record_failure(message, traceback.format_exc())
+        return 0
     sent = djmail_core._safe_send_message(message, connection)
     if not sent and message.exception:
         record_failure(message, message.exception)
@@ -313,13 +451,14 @@ def send_logged(
     When the key is already logged, the existing row is returned and nothing is sent. Two
     concurrent calls with the same key are settled by the key's unique constraint: one
     sends, the other gets the winner's row. ``metadata`` takes the keyword arguments of
-    ``attach_log_metadata``.
+    ``attach_log_metadata``. The email goes through ``connection``, else the connection set
+    on the email (``EmailMessage(..., connection=...)``), else ``EMAIL_BACKEND``.
     """
     existing = _find_by_key(idempotency_key)
     if existing is not None:
         return existing
     attach_log_metadata(email, idempotency_key=idempotency_key, **metadata)
-    logging_connection(connection).send_messages([email])
+    logging_connection(connection or email.connection).send_messages([email])
     return get_email_log(email)
 
 
@@ -410,14 +549,14 @@ def email_message_for(log: "AbstractEmailLog") -> EmailMessage:
     the djmail message is gone, and when an attachment the row lists cannot be read.
     """
     if log.channel != log.Channel.EMAIL:
-        raise ResendError("Only email rows have an email message.")
+        raise ResendError(_("Only email rows have an email message."))
     if log.scrubbed_at is not None:
-        raise ResendError("The content of this email was purged.")
+        raise ResendError(_("The content of this email was purged."))
     original = log.get_email_message()
     if original is not None:
         return original
     if log.message_id is None:
-        raise ResendError("The original message is no longer stored.")
+        raise ResendError(_("The original message is no longer stored."))
 
     message = log.message
     email = EmailMultiAlternatives(
@@ -434,7 +573,10 @@ def email_message_for(log: "AbstractEmailLog") -> EmailMessage:
     for index, entry in enumerate(log.attachments or []):
         attachment = read_attachment(log, index)
         if attachment is None:
-            raise ResendError(f"The attachment {entry.get('name') or index!r} is no longer stored.")
+            raise ResendError(
+                _("The attachment %(name)r is no longer stored.")
+                % {"name": entry.get("name") or index}
+            )
         email.attach(*attachment)
     return email
 
@@ -444,8 +586,14 @@ def _render(
 ) -> EmailMessage:
     if log.scrubbed_at is not None:
         # Its context is gone: rendering would send the template with nothing filled in.
-        raise ResendError("The content of this email was purged.")
-    rendered = renderer(log.template, log.context) or {}
+        raise ResendError(_("The content of this email was purged."))
+    try:
+        rendered = renderer(log.template, log.context) or {}
+    except Exception as error:
+        # A template removed since, a renderer bug: refuse this row, as for any row that
+        # cannot be resent, so a batch of resends goes on with the others.
+        logger.exception("Could not re-render the email of email log %s", log.pk)
+        raise ResendError(_("The email could not be rendered again.")) from error
     email = EmailMultiAlternatives(
         subject=rendered.get("subject", log.subject),
         body=rendered.get("body_text", log.body_text),
@@ -478,16 +626,21 @@ def resend(
     is re-rendered from the template and the stored context. Otherwise the original is sent
     again as it was (see ``email_message_for``). ``to`` replaces the To recipients; cc and
     bcc are kept. Raises ``ResendError`` for other channels, for an empty ``to``, for rows
-    the purge scrubbed (with or without a renderer), and when there is nothing left to send.
+    the purge scrubbed (with or without a renderer), when the renderer fails, and when
+    there is nothing left to send.
+
+    When the original is still waiting for delivery (queued or failed) and the resend goes
+    to all its To recipients, the original is discarded, so the retry task does not send
+    it as well. A resend to other addresses leaves it as it is.
     """
     if log.channel != log.Channel.EMAIL:
-        raise ResendError("Only email rows can be resent.")
+        raise ResendError(_("Only email rows can be resent."))
     if log.scrubbed_at is not None:
-        raise ResendError("The content of this email was purged.")
+        raise ResendError(_("The content of this email was purged."))
     if isinstance(to, str):
         to = [to]
     if to is not None and not to:
-        raise ResendError("Give at least one address to resend to.")
+        raise ResendError(_("Give at least one address to resend to."))
 
     renderer = get_renderer()
     if renderer is not None and log.template:
@@ -511,5 +664,42 @@ def resend(
             "related_label": log.related_label,
         },
     )
-    logging_connection(connection).send_messages([email])
+    with transaction.atomic():
+        original = _claim_waiting_original(log) if _replaces(log, to) else None
+        logging_connection(connection).send_messages([email])
+        if original is not None:
+            _discard(log, original)
     return get_email_log(email)
+
+
+def _replaces(log: "AbstractEmailLog", to: Optional[list[str]]) -> bool:
+    """Whether a resend reaches everyone the original was meant for."""
+    return to is None or set(to) >= set(log.recipients or [])
+
+
+def _claim_waiting_original(log: "AbstractEmailLog") -> Optional[Message]:
+    """
+    The djmail message of ``log``, locked, when it is still waiting for delivery (a
+    draft, pending or failed). Locking it keeps the worker and the retry task from
+    delivering it while it is replaced; one already delivering it is waited for.
+    """
+    if log.message_id is None:
+        return None
+    return (
+        Message.objects.select_for_update()
+        .only("uuid", "status")
+        .filter(uuid=log.message_id, status__in=WAITING_STATUSES)
+        .first()
+    )
+
+
+def _discard(log: "AbstractEmailLog", original: Message) -> None:
+    """
+    Discard the message a resend replaces, so the retry task does not deliver it as well:
+    the new message has retries of its own.
+    """
+    original.status = Message.STATUS_DISCARDED
+    original.save(update_fields=["status"])
+    # The caller's row reads its status from the message it holds.
+    if log._meta.get_field("message").is_cached(log):
+        log.message.status = Message.STATUS_DISCARDED

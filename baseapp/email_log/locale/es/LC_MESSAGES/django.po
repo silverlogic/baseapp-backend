@@ -56,6 +56,10 @@ msgid "Resend the selected emails"
 msgstr "Reenviar los correos seleccionados"
 
 #: admin.py
+msgid "The new email could not be sent; it is logged as failed."
+msgstr "No se pudo enviar el nuevo correo; queda registrado como fallido."
+
+#: admin.py
 #, python-format
 msgid "Resent %d email."
 msgid_plural "Resent %d emails."
@@ -201,6 +205,35 @@ msgstr "registro de correo"
 #: models.py
 msgid "email logs"
 msgstr "registros de correo"
+
+#: services.py
+msgid "Only email rows have an email message."
+msgstr "Solo los registros de correo tienen un mensaje de correo."
+
+#: services.py
+msgid "The content of this email was purged."
+msgstr "El contenido de este correo fue eliminado."
+
+#: services.py
+msgid "The original message is no longer stored."
+msgstr "El mensaje original ya no está almacenado."
+
+#: services.py
+#, python-format
+msgid "The attachment %(name)r is no longer stored."
+msgstr "El adjunto %(name)r ya no está almacenado."
+
+#: services.py
+msgid "The email could not be rendered again."
+msgstr "No se pudo volver a generar el correo."
+
+#: services.py
+msgid "Only email rows can be resent."
+msgstr "Solo se pueden reenviar los registros de correo."
+
+#: services.py
+msgid "Give at least one address to resend to."
+msgstr "Indica al menos una dirección a la que reenviar."
 
 #: status.py
 msgid "Queued"

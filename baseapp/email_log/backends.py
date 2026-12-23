@@ -11,25 +11,31 @@ from typing import Any, Sequence
 
 from django.core.mail import EmailMessage
 from django.db import transaction
-from djmail import core as djmail_core
+from django.db.models import Q
 from djmail.backends import base as djmail_base
 from djmail.backends import default as djmail_default
+from djmail.models import Message
 
 from .services import (
     close_connection,
     create_message_log,
     deliver_message,
+    fail_messages,
+    for_each_claimed,
+    get_transport,
     hold_low_priority,
     is_low_priority,
     open_connection,
-    record_failure,
 )
+
+# Fields delivering a message sets, copied back to the caller's instances.
+_OUTCOME_FIELDS = ("status", "retry_count", "exception", "sent_at")
 
 
 class EmailLogBackendMixin:
     def __init__(self, *args: Any, transport: Any = None, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        # The connection delivering the messages; None is DJMAIL_REAL_BACKEND.
+        # The connection delivering the messages; None is services.get_transport().
         self.transport = transport
 
 
@@ -57,19 +63,41 @@ class EmailBackend(EmailLogBackendMixin, djmail_default.EmailBackend):
         if not to_deliver:
             return sent
 
-        connection = self.transport or djmail_core._get_real_backend()
+        uuids = [message.uuid for message in to_deliver]
+        # Each message is claimed like the worker and the retry task claim theirs: if the
+        # retry task takes a message of a long batch for a lost draft, only one sends it.
+        still_draft = Q(status=Message.STATUS_DRAFT)
+        connection = self.transport or get_transport()
         # An unreachable transport fails every message, readably, rather than raising.
         error = open_connection(connection)
         if error:
-            for message in to_deliver:
-                record_failure(message, error)
-            return sent
-        try:
-            for message in to_deliver:
-                sent += deliver_message(message, connection)
-        finally:
-            close_connection(connection)
-        return sent
+            fail_messages(uuids, still_draft, error)
+        else:
+            try:
+                for_each_claimed(
+                    uuids, still_draft, lambda message: deliver_message(message, connection)
+                )
+            finally:
+                close_connection(connection)
+        return sent + _refresh_outcomes(to_deliver)
+
+
+def _refresh_outcomes(messages: list[Message]) -> int:
+    """
+    Copy each message's delivery outcome to the caller's instance (the log rows hold
+    them), and return how many are sent, by this call or by a retry that claimed one.
+    """
+    outcomes = {
+        row["uuid"]: row
+        for row in Message.objects.filter(uuid__in=[m.uuid for m in messages]).values(
+            "uuid", *_OUTCOME_FIELDS
+        )
+    }
+    for message in messages:
+        for field in _OUTCOME_FIELDS:
+            if message.uuid in outcomes:
+                setattr(message, field, outcomes[message.uuid][field])
+    return sum(message.status == Message.STATUS_SENT for message in messages)
 
 
 # Built on djmail's base backend rather than djmail.backends.celery: importing that module

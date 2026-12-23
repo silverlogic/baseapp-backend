@@ -134,6 +134,7 @@ def test_plugin_registers_settings_and_schedules() -> None:
     assert settings.BASEAPP_EMAIL_LOG_RETENTION_DAYS is None
     assert settings.BASEAPP_EMAIL_LOG_STORE_ATTACHMENTS is False
     assert settings.BASEAPP_EMAIL_LOG_STALE_DRAFT_MINUTES == 30
+    assert settings.BASEAPP_EMAIL_LOG_RETRY_MAX_AGE_DAYS == 7
     schedules = plugin_registry.get_all_celery_schedules()
     assert (
         schedules["baseapp_email_log_retry_failed_emails"]["task"]

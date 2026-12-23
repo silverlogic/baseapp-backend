@@ -34,7 +34,8 @@ def _fresh_log(email) -> "EmailLog":
     return log
 
 
-def _assert_failed(email, *, error: str, retry_count: int = 0) -> None:
+def _assert_failed(email, *, error: str, retry_count: int = -1) -> None:
+    """Failed with ``error``; ``retry_count`` -1 (djmail's start) when no attempt counted."""
     log = _fresh_log(email)
     assert log.status == "failed"
     assert error in log.error
@@ -122,7 +123,7 @@ def test_broker_down_marks_the_queued_messages_failed(
     assert _fresh_log(email).status == "sent"
 
 
-def test_retry_with_unreachable_transport_counts_one_attempt_and_still_discards(
+def test_retry_with_unreachable_transport_counts_no_attempt_and_still_discards(
     settings, failing_transport
 ) -> None:
     settings.DJMAIL_MAX_RETRY_NUMBER = 1
@@ -140,10 +141,28 @@ def test_retry_with_unreachable_transport_counts_one_attempt_and_still_discards(
 
     # The discard step ran although the transport was down...
     assert _fresh_log(over_limit).status == "discarded"
-    # ...and each message was attempted once: a pending message that fails now is retried
-    # by the next run, not again in this one.
-    _assert_failed(retried, error=UNREACHABLE_ERROR, retry_count=1)
-    _assert_failed(pending, error=UNREACHABLE_ERROR, retry_count=0)
+    # ...and the outage used up no attempt: the failed one keeps the count of its own
+    # failure, the pending one has none.
+    _assert_failed(retried, error=UNREACHABLE_ERROR, retry_count=0)
+    _assert_failed(pending, error=UNREACHABLE_ERROR, retry_count=-1)
+
+
+def test_outage_longer_than_the_retry_limit_does_not_discard(settings, failing_transport) -> None:
+    """A transport down for more runs than DJMAIL_MAX_RETRY_NUMBER: sent once it is back."""
+    settings.DJMAIL_MAX_RETRY_NUMBER = 1
+    email = make_email()
+    email.send()
+    _assert_failed(email, error="SMTPException", retry_count=0)
+
+    settings.DJMAIL_REAL_BACKEND = "baseapp.email_log.tests.helpers.UnreachableBackend"
+    for _ in range(5):
+        assert retry_failed_emails() == 0
+    _assert_failed(email, error=UNREACHABLE_ERROR, retry_count=0)
+
+    settings.DJMAIL_REAL_BACKEND = LOCMEM_BACKEND
+    assert retry_failed_emails() == 1
+    assert _fresh_log(email).status == "sent"
+    assert len(mail.outbox) == 1
 
 
 def _queued_draft(django_capture_on_commit_callbacks, *, minutes_ago: int) -> "EmailLog":

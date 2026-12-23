@@ -112,3 +112,36 @@ def test_resend_action(superuser_client: Client, superuser: User) -> None:
     copy = EmailLog.objects.get(resend_of=log)
     assert copy.sent_by == superuser
     assert len(mail.outbox) == 2
+
+
+def test_resend_action_reports_failed_copies_and_renderer_errors(
+    superuser_client: Client, settings
+) -> None:
+    ok = send_logged(make_email(subject="Ok"), idempotency_key=None, template="ok")
+    broken = send_logged(make_email(subject="Broken"), idempotency_key=None, template="broken")
+    plain = send_logged(make_email(subject="Plain"), idempotency_key=None)
+
+    def renderer(template: str, context: dict) -> dict:
+        if template == "broken":
+            raise LookupError("template removed")
+        return {}
+
+    settings.BASEAPP_EMAIL_LOG_RENDERER = renderer
+    settings.DJMAIL_REAL_BACKEND = "baseapp.email_log.tests.helpers.FailingBackend"
+    mail.outbox.clear()
+
+    response = superuser_client.post(
+        reverse(CHANGELIST),
+        {"action": "resend_emails", "_selected_action": [ok.pk, broken.pk, plain.pk]},
+        follow=True,
+    )
+
+    # A renderer error does not stop the batch, and a copy that failed is not "resent".
+    assert response.status_code == 200
+    messages = [str(message) for message in response.context["messages"]]
+    assert not any(message.startswith("Resent") for message in messages)
+    assert any("Broken" in message and "could not be rendered" in message for message in messages)
+    failed = [message for message in messages if "logged as failed" in message]
+    assert len(failed) == 2
+    assert EmailLog.objects.filter(resend_of__in=[ok, plain]).count() == 2
+    assert not EmailLog.objects.filter(resend_of=broken).exists()

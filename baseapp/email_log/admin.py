@@ -151,9 +151,17 @@ class EmailLogAdmin(ModelAdmin):
         resent = 0
         for log in queryset.select_related("message"):
             try:
-                resend(log, sent_by=request.user)
+                copy = resend(log, sent_by=request.user)
             except ResendError as error:
                 self.message_user(request, f"{log}: {error}", messages.WARNING)
+                continue
+            if copy.status == EmailLogStatus.FAILED:
+                # Sent through a transport that failed: the new row is failed, not resent.
+                self.message_user(
+                    request,
+                    f"{log}: {_('The new email could not be sent; it is logged as failed.')}",
+                    messages.WARNING,
+                )
             else:
                 resent += 1
         if resent:

@@ -44,3 +44,43 @@ def check_retention_by_category(app_configs: Any = None, **kwargs: Any) -> list[
             id="baseapp_email_log.W002",
         )
     ]
+
+
+@register()
+def check_real_backend(app_configs: Any = None, **kwargs: Any) -> list[Warning]:
+    """
+    With a djmail or logging ``EMAIL_BACKEND`` and no ``DJMAIL_REAL_BACKEND``, djmail
+    delivers through its default, the console backend: emails are only printed.
+    """
+    from .services import is_logging_backend_path
+
+    email_backend = getattr(settings, "EMAIL_BACKEND", "") or ""
+    if getattr(settings, "DJMAIL_REAL_BACKEND", None) or not is_logging_backend_path(email_backend):
+        return []
+    return [
+        Warning(
+            f"EMAIL_BACKEND is {email_backend!r} and DJMAIL_REAL_BACKEND is not set, so "
+            "emails and their retries are delivered through djmail's default, the console "
+            "backend: they are printed, not sent.",
+            hint="Set DJMAIL_REAL_BACKEND to the transport, e.g. "
+            "'django.core.mail.backends.smtp.EmailBackend'.",
+            id="baseapp_email_log.W003",
+        )
+    ]
+
+
+@register()
+def check_retry_max_age(app_configs: Any = None, **kwargs: Any) -> list[Warning]:
+    """An unusable retry age makes the retry task fall back to the default; say so."""
+    from .tasks import DEFAULT_RETRY_MAX_AGE_DAYS, valid_retry_max_age_days
+
+    days = getattr(settings, "BASEAPP_EMAIL_LOG_RETRY_MAX_AGE_DAYS", DEFAULT_RETRY_MAX_AGE_DAYS)
+    if valid_retry_max_age_days(days):
+        return []
+    return [
+        Warning(
+            f"BASEAPP_EMAIL_LOG_RETRY_MAX_AGE_DAYS is {days!r}; it must be a positive number "
+            f"of days, or -1 for no limit. The retry task uses {DEFAULT_RETRY_MAX_AGE_DAYS}.",
+            id="baseapp_email_log.W004",
+        )
+    ]

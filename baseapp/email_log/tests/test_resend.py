@@ -11,11 +11,12 @@ from baseapp.email_log.models import get_email_log_model
 from baseapp.email_log.services import (
     ResendError,
     email_message_for,
+    get_email_log,
     log_channel_message,
     resend,
     send_logged,
 )
-from baseapp.email_log.tasks import purge_email_logs
+from baseapp.email_log.tasks import purge_email_logs, retry_failed_emails, send_queued_messages
 
 from .helpers import make_email
 
@@ -240,8 +241,65 @@ def test_resend_of_a_failed_email(failing_transport, settings) -> None:
     copy = resend(log)
 
     assert copy.status == "sent"
+    # The copy replaces it: the retry task must not deliver the original as well.
+    assert log.status == "discarded"
+    log.refresh_from_db()
+    assert log.status == "discarded"
+    assert retry_failed_emails() == 0
+    assert len(mail.outbox) == 1
+
+
+def test_resend_of_a_queued_email_replaces_it(django_capture_on_commit_callbacks) -> None:
+    from baseapp.email_log.backends import CeleryEmailBackend
+
+    email = make_email()
+    with django_capture_on_commit_callbacks(execute=False):
+        CeleryEmailBackend().send_messages([email])
+    log = get_email_log(email)
+
+    copy = resend(log)
+
+    assert copy.status == "sent"
+    log.refresh_from_db()
+    assert log.status == "discarded"
+    # The original's task runs late: it no longer sends it.
+    assert send_queued_messages([log.message_id]) == 0
+    assert len(mail.outbox) == 1
+
+
+def test_resend_of_a_failed_email_whose_copy_fails_too(failing_transport) -> None:
+    log = send_logged(make_email(), idempotency_key=None)
+
+    copy = resend(log)
+
+    copy.refresh_from_db()
+    log.refresh_from_db()
+    # The copy waits for its own retry; the original is done.
+    assert copy.status == "failed"
+    assert log.status == "discarded"
+
+
+def test_resend_of_a_failed_email_to_other_addresses_keeps_the_original(
+    failing_transport, settings
+) -> None:
+    log = send_logged(make_email(to=("a@example.com", "b@example.com")), idempotency_key=None)
+    settings.DJMAIL_REAL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+
+    resend(log, to=["a@example.com"])
     log.refresh_from_db()
     assert log.status == "failed"
+
+    # Every original recipient is reached: replaced.
+    resend(log, to=["b@example.com", "a@example.com", "c@example.com"])
+    log.refresh_from_db()
+    assert log.status == "discarded"
+
+
+def test_resend_of_a_sent_email_leaves_it_sent(original) -> None:
+    resend(original)
+
+    original.refresh_from_db()
+    assert original.status == "sent"
 
 
 @pytest.fixture
@@ -273,3 +331,25 @@ def test_a_scrubbed_row_cannot_be_resent_or_rebuilt(scrubbed) -> None:
         email_message_for(scrubbed)
 
     assert mail.outbox == []
+
+
+def test_a_renderer_error_is_a_resend_error(original, settings, caplog) -> None:
+    def broken(template: str, context: dict) -> dict:
+        raise LookupError("template invoices/paid was removed")
+
+    settings.BASEAPP_EMAIL_LOG_RENDERER = broken
+
+    with pytest.raises(ResendError, match="could not be rendered"):
+        resend(original)
+
+    assert "template invoices/paid was removed" in caplog.text
+    assert len(mail.outbox) == 1
+
+
+def test_resend_errors_are_translated(original) -> None:
+    from django.utils import translation
+
+    with translation.override("pt"):
+        with pytest.raises(ResendError) as error:
+            resend(original, to=[])
+        assert str(error.value) == "Informe ao menos um endereço para reenviar."
