@@ -2,6 +2,7 @@ import logging
 import traceback
 from typing import Any
 
+from django.core.exceptions import ValidationError
 from graphql import GraphQLError
 from rest_framework.authentication import TokenAuthentication as RestTokenAuthentication
 from rest_framework_simplejwt.authentication import (
@@ -14,7 +15,14 @@ UNLOGGED_ERROR_CODES = frozenset({"authentication_required"})
 
 
 def is_expected_client_error(error: BaseException) -> bool:
-    """Whether `error` is a deliberate client-facing `GraphQLError` that should not be logged."""
+    """Whether `error` answers a client mistake and should be returned without being logged.
+
+    That is a `GraphQLError` whose `extensions.code` is in `UNLOGGED_ERROR_CODES`, or a Django
+    `ValidationError`: the input failed validation (for example a `FilterSet` rejecting an
+    unknown `orderBy` choice), and the client gets the validation messages back.
+    """
+    if isinstance(error, ValidationError):
+        return True
     if not isinstance(error, GraphQLError):
         return False
     return (error.extensions or {}).get("code") in UNLOGGED_ERROR_CODES
