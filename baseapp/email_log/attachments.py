@@ -13,6 +13,7 @@ first, then the storage.
 
 import logging
 import uuid
+from email.message import Message
 from email.mime.base import MIMEBase
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -46,15 +47,31 @@ def get_attachment_storage() -> Storage:
     return import_string(value)()
 
 
+def _as_bytes(content: Any) -> bytes:
+    """
+    The bytes of an attachment's content: a string, bytes, or an email attached as an
+    object (Django's ``EmailMessage`` or a stdlib ``Message``, for ``message/rfc822``).
+    """
+    if isinstance(content, EmailMessage):
+        content = content.message()
+    if isinstance(content, Message):
+        return content.as_bytes()
+    if isinstance(content, str):
+        return content.encode(settings.DEFAULT_CHARSET)
+    return content or b""
+
+
 def _read_attachment(attachment: Any) -> tuple[str, bytes, str]:
     """``(filename, content, mimetype)`` of a MIME part or an ``(filename, content, mimetype)`` tuple."""
     if isinstance(attachment, MIMEBase):
-        content = attachment.get_payload(decode=True) or b""
+        if attachment.get_content_type() == "message/rfc822" and attachment.is_multipart():
+            # The attached email is the part's payload, which has nothing to decode.
+            content = b"".join(_as_bytes(part) for part in attachment.get_payload())
+        else:
+            content = attachment.get_payload(decode=True) or b""
         return attachment.get_filename() or "", content, attachment.get_content_type()
     filename, content, mimetype = attachment
-    if isinstance(content, str):
-        content = content.encode(settings.DEFAULT_CHARSET)
-    return filename or "", content or b"", mimetype or "application/octet-stream"
+    return filename or "", _as_bytes(content), mimetype or "application/octet-stream"
 
 
 def _store(storage: Storage, filename: str, content: bytes) -> str:

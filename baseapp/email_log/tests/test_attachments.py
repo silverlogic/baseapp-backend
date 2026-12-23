@@ -83,3 +83,54 @@ def test_unreadable_pickle_falls_back_to_the_storage(attachment_storage: Path) -
 
     assert log.get_email_message() is None
     assert read_attachment(log, 0) == ("invoice.pdf", b"%PDF", "application/pdf")
+
+
+def _email_with_forwarded() -> tuple:
+    from email import message_from_bytes
+
+    from django.core import mail
+    from django.core.mail import EmailMessage
+
+    forwarded = EmailMessage("Forwarded", "Inner body", "a@example.com", ["b@example.com"])
+    stdlib = message_from_bytes(b"Subject: Stdlib\r\n\r\nStdlib body\r\n")
+    email = make_email()
+    email.attach("fwd.eml", forwarded, "message/rfc822")
+    email.attach("stdlib.eml", stdlib, "message/rfc822")
+    return email, mail
+
+
+def test_an_email_attached_to_an_email_is_sent_and_described(attachment_storage: Path) -> None:
+    email, mail = _email_with_forwarded()
+
+    log = send_logged(email, idempotency_key=None)
+
+    assert log.status == "sent"
+    assert len(mail.outbox) == 1
+    forwarded, stdlib = log.attachments
+    assert (forwarded["name"], forwarded["content_type"]) == ("fwd.eml", "message/rfc822")
+    assert forwarded["size"] > 0
+    assert stdlib["size"] > 0
+    name, content, content_type = read_attachment(log, 0)
+    assert b"Subject: Forwarded" in content and b"Inner body" in content
+
+    # Rebuilt from the storage, the attached emails go out again.
+    _drop_pickle(log)
+    _, stored, _ = read_attachment(log, 1)
+    assert b"Stdlib body" in stored
+
+
+def test_a_forwarded_mime_part_is_described_with_its_content() -> None:
+    from email.mime.message import MIMEMessage
+
+    from django.core.mail import EmailMessage
+
+    inner = EmailMessage("Inner", "Inner body", to=["b@example.com"]).message()
+    email = make_email()
+    email.attach(MIMEMessage(inner))
+
+    log = send_logged(email, idempotency_key=None)
+
+    (entry,) = log.attachments
+    assert entry["content_type"] == "message/rfc822"
+    assert entry["size"] > 0
+    assert b"Inner body" in read_attachment(log, 0)[1]
