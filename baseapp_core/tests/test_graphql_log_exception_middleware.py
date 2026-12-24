@@ -2,6 +2,7 @@ import logging
 from typing import Any
 
 import pytest
+from django.core.exceptions import ValidationError
 from graphql import GraphQLError
 
 from baseapp_core.graphql.middlewares import LogExceptionMiddleware
@@ -24,6 +25,26 @@ def test_authentication_required_error_is_not_logged(caplog: pytest.LogCaptureFi
         _resolve_returning(error)
 
     assert exc.value is error
+    assert [record for record in caplog.records if record.levelno >= logging.ERROR] == []
+
+
+def test_validation_error_is_not_logged(caplog: pytest.LogCaptureFixture) -> None:
+    """Regression for BASEAPP-BACKEND-TEMPLATE-GV.
+
+    A `FilterSet` rejecting client input (here `users(orderBy: "drop table users")`) makes the
+    query optimizer raise a Django `ValidationError` with the form errors. The client gets those
+    errors back; logging them at ERROR level turned every rejected input into a Sentry event.
+    """
+    error = ValidationError(
+        '{"order_by": [{"message": "Select a valid choice. drop table users is not one of the'
+        ' available choices.", "code": "invalid_choice"}]}'
+    )
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(ValidationError) as exc:
+        _resolve_returning(error)
+
+    assert exc.value is error
+    assert "drop table users is not one of the available choices" in str(exc.value)
     assert [record for record in caplog.records if record.levelno >= logging.ERROR] == []
 
 

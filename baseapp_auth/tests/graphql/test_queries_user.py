@@ -1,6 +1,13 @@
+import logging
+from unittest import mock
+
 import pytest
 from django.contrib.auth.models import Permission
+from django.db import connections
 from django.test import override_settings
+from graphene_django.debug import DjangoDebugMiddleware
+from graphene_django.debug.sql.tracking import unwrap_cursor
+from graphene_django.settings import graphene_settings
 
 from baseapp_core.testing import assert_max_queries
 from baseapp_core.tests.factories import UserFactory
@@ -224,3 +231,37 @@ def test_anon_can_query_users_list_with_filter_by_profile_name(graphql_client) -
     content = response.json()
 
     assert len(content["data"]["users"]["edges"]) == 2
+
+
+def test_invalid_order_by_is_a_client_error_not_a_logged_exception(
+    django_user_client, graphql_user_client, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Regression for BASEAPP-BACKEND-TEMPLATE-GV.
+
+    `UsersFilter` rejects an unknown `orderBy` choice. The client must still get the validation
+    error, and it must not be logged at ERROR level (each such record became a Sentry event).
+
+    Templates run `DjangoDebugMiddleware` innermost, which hands resolver exceptions to
+    `LogExceptionMiddleware` as return values; that is the path that logged this error.
+    """
+    middleware = [DjangoDebugMiddleware, *graphene_settings.MIDDLEWARE]
+    try:
+        with (
+            mock.patch.object(graphene_settings, "MIDDLEWARE", middleware),
+            caplog.at_level(logging.DEBUG),
+        ):
+            response = graphql_user_client(
+                'query { users(orderBy: "drop table users") { edges { node { id } } } }'
+            )
+    finally:
+        # `DjangoDebugMiddleware` wraps every connection's cursor and only unwraps it when the
+        # query resolves `_debug`. This one doesn't, so unwrap here: otherwise the wrappers stay on
+        # the connections and keep recording SQL for the rest of the tests on this worker.
+        for connection in connections.all():
+            unwrap_cursor(connection)
+    content = response.json()
+
+    assert content["data"]["users"] is None
+    assert len(content["errors"]) == 1
+    assert "drop table users is not one of the available choices" in content["errors"][0]["message"]
+    assert [record for record in caplog.records if record.levelno >= logging.ERROR] == []
