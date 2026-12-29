@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 @shared_task
-def cleanup_expired_uploads():
+def cleanup_expired_uploads() -> str:
     """
     Celery task to cleanup expired/abandoned uploads.
 
@@ -113,7 +113,7 @@ def cleanup_unclaimed_anonymous_files() -> str:
     return f"Deleted {deleted_count} unclaimed anonymous files"
 
 
-def cleanup_failed_uploads(days_old=7):
+def cleanup_failed_uploads(days_old=7) -> str:
     """
     Cleanup failed/aborted uploads older than specified days.
 

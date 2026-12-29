@@ -30,6 +30,10 @@ Example:
 
 Notes
 -----
+- Labels are translated: the English `label` in each spec is a msgid, and every
+  `label_<language>` column the `ReportType` has gets `gettext(label)` in that language
+  (from `baseapp_reports/locale`, or the project's own catalogs). A migration that runs
+  before the translated label columns exist writes the plain `label` column instead.
 - Pins every read/write to `schema_editor.connection.alias` so the `ReportType`
   upserts and the ContentType lookups all hit the same database — same pattern the
   baseapp_follows / baseapp_comments helpers use.
@@ -38,6 +42,10 @@ Notes
 from typing import TYPE_CHECKING
 
 import pgtrigger
+from django.conf import settings
+from django.utils import translation
+from django.utils.translation import gettext_noop
+from translated_fields import to_attribute
 
 from baseapp_core.swapper import get_apps_model
 
@@ -45,20 +53,36 @@ if TYPE_CHECKING:
     from django.db.models import Manager, Model, QuerySet
 
 DEFAULT_REPORT_TYPES = [
-    {"key": "spam", "label": "Spam", "targets": ["comment"]},
-    {"key": "inappropriate", "label": "Inappropriate", "targets": ["comment"]},
-    {"key": "fake", "label": "Fake", "targets": ["comment"]},
-    {"key": "other", "label": "Other", "targets": ["comment", "page", "profile"]},
-    {"key": "scam", "label": "Scam or fraud", "targets": ["page", "profile"]},
-    {"key": "adult_content", "label": "Adult Content", "targets": ["page", "profile"]},
-    {"key": "violence", "label": "Violence, hate or exploitation", "targets": ["page", "profile"]},
-    {"key": "bulling", "label": "Bulling or unwanted contact", "targets": ["page", "profile"]},
+    {"key": "spam", "label": gettext_noop("Spam"), "targets": ["comment"]},
+    {"key": "inappropriate", "label": gettext_noop("Inappropriate"), "targets": ["comment"]},
+    {"key": "fake", "label": gettext_noop("Fake"), "targets": ["comment"]},
+    {"key": "other", "label": gettext_noop("Other"), "targets": ["comment", "page", "profile"]},
+    {"key": "scam", "label": gettext_noop("Scam or fraud"), "targets": ["page", "profile"]},
+    {
+        "key": "adult_content",
+        "label": gettext_noop("Adult Content"),
+        "targets": ["page", "profile"],
+    },
+    {
+        "key": "violence",
+        "label": gettext_noop("Violence, hate or exploitation"),
+        "targets": ["page", "profile"],
+    },
+    {
+        "key": "bulling",
+        "label": gettext_noop("Bulling or unwanted contact"),
+        "targets": ["page", "profile"],
+    },
 ]
 
 DEFAULT_ADULT_CONTENT_SUBTYPES = [
-    {"key": "pornography", "label": "Pornography", "targets": ["page", "profile"]},
-    {"key": "childAbuse", "label": "Child abuse", "targets": ["page", "profile"]},
-    {"key": "prostituition", "label": "Prostituition", "targets": ["page", "profile"]},
+    {"key": "pornography", "label": gettext_noop("Pornography"), "targets": ["page", "profile"]},
+    {"key": "childAbuse", "label": gettext_noop("Child abuse"), "targets": ["page", "profile"]},
+    {
+        "key": "prostituition",
+        "label": gettext_noop("Prostituition"),
+        "targets": ["page", "profile"],
+    },
 ]
 
 
@@ -73,6 +97,25 @@ def _alias_pinned_managers(schema_editor, *models) -> "tuple[Manager | QuerySet,
     if alias is None:
         return tuple(model.objects for model in models)
     return tuple(model.objects.using(alias) for model in models)
+
+
+def _label_values(ReportType, label: str) -> dict[str, str]:
+    """Column values for a default `label` msgid on this (historical) `ReportType`.
+
+    Migrations that ran before the label became a `TranslatedField` still have a single
+    `label` column; after that, there is one `label_<language>` column per language in
+    `settings.LANGUAGES`, and each gets the label translated into its language.
+    """
+    field_names = {field.name for field in ReportType._meta.get_fields()}
+    if "label" in field_names:
+        return {"label": label}
+    values = {}
+    for language_code, _name in settings.LANGUAGES:
+        column = to_attribute("label", language_code)
+        if column in field_names:
+            with translation.override(language_code):
+                values[column] = translation.gettext(label)
+    return values
 
 
 def _get_report_type_uris(ReportType) -> list[str]:
@@ -132,7 +175,7 @@ def seed_default_report_types(
         for spec in base_types:
             rt, _ = rt_qs.update_or_create(
                 key=spec["key"],
-                defaults={"label": spec["label"]},
+                defaults=_label_values(ReportType, spec["label"]),
             )
             cts = [resolved_cts[a] for a in spec.get("targets", []) if a in resolved_cts]
             if cts:
@@ -147,7 +190,7 @@ def seed_default_report_types(
             rt, _ = rt_qs.update_or_create(
                 key=spec["key"],
                 defaults={
-                    "label": spec["label"],
+                    **_label_values(ReportType, spec["label"]),
                     "parent_type": adult_content_type,
                 },
             )
@@ -163,3 +206,94 @@ def reverse_seed_default_report_types(apps, schema_editor) -> None:
     report_type_uris = _get_report_type_uris(ReportType)
     with pgtrigger.ignore(*report_type_uris):
         rt_qs.all().delete()
+
+
+def add_default_report_type_targets(
+    apps,
+    schema_editor,
+    *,
+    content_type_targets,
+    base_types=None,
+    adult_content_subtypes=None,
+) -> None:
+    """
+    Attach content types to the default `ReportType` rows that already exist, without
+    touching their labels or the content types they already have.
+
+    Use it when `seed_default_report_types` ran before a target app's models were part of
+    the migration state, so that alias was silently dropped. Comments are the usual case:
+    a reports migration that doesn't depend on the comments app can't see `Comment`, and
+    `spam`, `inappropriate` and `fake` end up offered for nothing. Make the new migration
+    depend on the target app's latest migration, then:
+
+        def forwards(apps, schema_editor):
+            add_default_report_type_targets(
+                apps,
+                schema_editor,
+                content_type_targets={"comment": ("comments", "Comment")},
+            )
+
+    Report types an admin deleted or renamed (a different `key`) are left alone.
+    """
+    ReportType = get_apps_model(apps, "baseapp_reports", "ReportType")
+    ContentType = get_apps_model(apps, "contenttypes", "ContentType")
+    rt_qs, ct_qs = _alias_pinned_managers(schema_editor, ReportType, ContentType)
+
+    resolved_cts = _resolve_content_types(apps, ContentType, ct_qs, content_type_targets)
+    if not resolved_cts:
+        return
+
+    specs = [
+        *(base_types or DEFAULT_REPORT_TYPES),
+        *(adult_content_subtypes or DEFAULT_ADULT_CONTENT_SUBTYPES),
+    ]
+    for spec in specs:
+        cts = [resolved_cts[a] for a in spec.get("targets", []) if a in resolved_cts]
+        if not cts:
+            continue
+        report_type = rt_qs.filter(key=spec["key"]).first()
+        if report_type is not None:
+            report_type.content_types.add(*cts)
+
+
+def translate_default_report_type_labels(
+    apps,
+    schema_editor,
+    *,
+    base_types=None,
+    adult_content_subtypes=None,
+) -> None:
+    """
+    Fill every `label_<language>` column of the default `ReportType` rows with the
+    label's translation for that language.
+
+    Use it in the migration that turns `label` into translated columns: rename `label`
+    to the first language's column (`label_en` when `settings.LANGUAGES` starts with
+    English), add the other columns with an empty default, then run this. Databases
+    seeded before the change hold the English label in a single column, so without it
+    every language would show English.
+
+    Only rows whose non-empty label columns all still hold the stock English label are
+    rewritten. A row an admin renamed or translated keeps its labels, and its empty
+    columns fall back to the first language when read.
+    """
+    ReportType = get_apps_model(apps, "baseapp_reports", "ReportType")
+    (rt_qs,) = _alias_pinned_managers(schema_editor, ReportType)
+    report_type_uris = _get_report_type_uris(ReportType)
+
+    specs = [
+        *(base_types or DEFAULT_REPORT_TYPES),
+        *(adult_content_subtypes or DEFAULT_ADULT_CONTENT_SUBTYPES),
+    ]
+    with pgtrigger.ignore(*report_type_uris):
+        for spec in specs:
+            report_type = rt_qs.filter(key=spec["key"]).first()
+            if report_type is None:
+                continue
+            values = _label_values(ReportType, spec["label"])
+            current = {getattr(report_type, column) for column in values}
+            if current - {"", spec["label"]}:
+                continue
+            for column, value in values.items():
+                setattr(report_type, column, value)
+            report_type.save(update_fields=list(values))

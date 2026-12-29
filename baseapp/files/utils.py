@@ -1,4 +1,5 @@
 from collections.abc import Iterable
+from typing import TYPE_CHECKING
 
 import swapper
 from django.contrib.contenttypes.models import ContentType
@@ -6,12 +7,15 @@ from django.db import models
 
 from baseapp_core.models import DocumentId
 
+if TYPE_CHECKING:
+    from .models import AbstractFileTarget
 
-def default_files_count():
+
+def default_files_count() -> dict[str, int]:
     return {"total": 0}
 
 
-def get_or_create_file_target(target_obj):
+def get_or_create_file_target(target_obj) -> "AbstractFileTarget | None":
     """Get or create a FileTarget for the given object.
 
     Returns None for an unsaved/None object (the mixin guards against a NULL
@@ -20,7 +24,7 @@ def get_or_create_file_target(target_obj):
     return FileTarget.get_or_create_for_object(target_obj)
 
 
-def recalculate_files_count(parent):
+def recalculate_files_count(parent) -> None:
     if not parent:
         return
 
@@ -44,7 +48,7 @@ def recalculate_files_count(parent):
     file_target.save(update_fields=["files_count"])
 
 
-def set_files_parent(parent, files: Iterable):
+def set_files_parent(parent, files: Iterable) -> None:
     if not files:
         return
 

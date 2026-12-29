@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-15 20:34+0000\n"
+"POT-Creation-Date: 2026-12-01 15:52+0000\n"
 "PO-Revision-Date: 2026-10-12 15:10+0000\n"
 "Last-Translator: BaseApp i18n <dev@tsl.io>\n"
 "Language-Team: Portuguese (Brazil)\n"
@@ -28,6 +28,50 @@ msgstr "Você não tem permissão para realizar esta ação"
 #: graphql/mutations.py
 msgid "You cannot report yourself"
 msgstr "Você não pode denunciar a si mesmo"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Spam"
+msgstr "Spam"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Inappropriate"
+msgstr "Inapropriado"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Fake"
+msgstr "Falso"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Other"
+msgstr "Outro"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Scam or fraud"
+msgstr "Golpe ou fraude"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Adult Content"
+msgstr "Conteúdo adulto"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Violence, hate or exploitation"
+msgstr "Violência, ódio ou exploração"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Bulling or unwanted contact"
+msgstr "Bullying ou contato indesejado"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Pornography"
+msgstr "Pornografia"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Child abuse"
+msgstr "Abuso infantil"
+
+#: migration_helpers/seed_default_report_types_helper.py
+msgid "Prostituition"
+msgstr "Prostituição"
 
 #: models.py
 msgid "key"

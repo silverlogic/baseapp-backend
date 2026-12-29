@@ -1,3 +1,5 @@
+from typing import Any
+
 import swapper
 from django.conf import settings
 from django.template.defaultfilters import filesizeformat
@@ -55,7 +57,7 @@ class InitiateUploadSerializer(serializers.Serializer):
             )
         return value
 
-    def validate_parent_id(self, value):
+    def validate_parent_id(self, value) -> int | None:
         """Validate parent_id exists as a DocumentId public_id."""
         if not value:
             return None
@@ -68,7 +70,7 @@ class InitiateUploadSerializer(serializers.Serializer):
                 [_("Invalid parent_id: DocumentId not found")]
             ) from None
 
-    def validate(self, data):
+    def validate(self, data) -> dict[str, Any]:
         """Validate file size matches parts, and store the type the extension allows."""
         # The declared type is the client's word; a page type on an allowed extension would
         # be served as a page. The allowlist decides how the file is stored and served.
@@ -115,7 +117,7 @@ class CompleteUploadSerializer(serializers.Serializer):
         min_length=1,
     )
 
-    def validate_parts(self, value):
+    def validate_parts(self, value) -> list[dict[str, Any]]:
         """Validate parts structure."""
         for part in value:
             if "part_number" not in part or "etag" not in part:
@@ -137,7 +139,7 @@ class SetParentSerializer(serializers.Serializer):
 
     parent_id = serializers.UUIDField()
 
-    def validate_parent_id(self, value):
+    def validate_parent_id(self, value) -> int:
         """Validate parent_id exists as a DocumentId public_id."""
         try:
             document_id = DocumentId.objects.get(public_id=value)

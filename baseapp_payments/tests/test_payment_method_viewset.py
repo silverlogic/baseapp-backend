@@ -1,14 +1,16 @@
+import uuid
 from unittest.mock import MagicMock, patch
 
 import pytest
 import stripe
+import swapper
 from django.urls import reverse
 from rest_framework import status
 
 from baseapp_core.tests.fixtures import Client
 from baseapp_core.tests.helpers import responseEquals
 from baseapp_payments.tests.factories import CustomerFactory
-from baseapp_payments.tests.helpers import stripe_list
+from baseapp_payments.tests.helpers import stripe_list, stripe_object
 from baseapp_profiles.tests.factories import ProfileFactory
 
 pytestmark = pytest.mark.django_db
@@ -80,7 +82,7 @@ class TestPaymentMethodUpdateView:
         mock_list_payment_methods: MagicMock,
         user_client: Client,
     ) -> None:
-        mock_update_customer.return_value = {"id": "pm_123"}
+        mock_update_customer.return_value = stripe_object({"id": "cus_123"})
         # pm_456 has to be in the customer's own list: setting it as the invoice default
         # is now checked for ownership, which is what stops a foreign card being used.
         mock_list_payment_methods.return_value = stripe_list([{"id": "pm_123"}, {"id": "pm_456"}])
@@ -145,6 +147,55 @@ class TestPaymentMethodDeleteView:
         )
         responseEquals(response, status.HTTP_204_NO_CONTENT)
 
+    @pytest.mark.parametrize("held", [True, False], ids=["needed_by_a_hold", "free"])
+    @patch("baseapp_payments.views.StripeService.list_payment_methods")
+    @patch("baseapp_payments.views.StripeService.retrieve_customer")
+    @patch("baseapp_payments.views.StripeService.delete_payment_method")
+    def test_a_card_a_hold_still_needs_is_not_deleted(
+        self,
+        mock_delete_payment_method: MagicMock,
+        mock_retrieve_customer: MagicMock,
+        mock_list_payment_methods: MagicMock,
+        user_client: Client,
+        held: bool,
+    ) -> None:
+        """A hold being placed (or scheduled) would be left with no card to place or charge.
+
+        The hold is the unlinked ``pending`` kind, written directly: no target model or
+        ``card_hold_factories`` (which needs the test project's target), so this module
+        also runs in projects that import it with their own card hold setup."""
+        CardHold = swapper.load_model("baseapp_payments", "CardHold")
+
+        mock_retrieve_customer.return_value = {"id": "cus_123"}
+        mock_delete_payment_method.return_value = {}
+        mock_list_payment_methods.return_value = stripe_list([{"id": "pm_123"}])
+        customer = CustomerFactory(entity=user_client.user.profile, remote_customer_id="cus_123")
+        CardHold.objects.create(
+            customer=user_client.user,
+            attempt_id=uuid.uuid4(),
+            status="pending",
+            currency="usd",
+            estimated_amount_cents=10_000,
+            buffer_percent=0,
+            amount_cents=10_000,
+            stripe_payment_method_id="pm_123" if held else "pm_other",
+        )
+
+        response = user_client.delete(
+            reverse(
+                self.viewname,
+                kwargs={"entity_id": customer.entity_id, "payment_method_id": "pm_123"},
+            )
+            + "?customer_id=cus_123",
+        )
+
+        if held:
+            responseEquals(response, status.HTTP_409_CONFLICT)
+            mock_delete_payment_method.assert_not_called()
+        else:
+            responseEquals(response, status.HTTP_204_NO_CONTENT)
+            mock_delete_payment_method.assert_called_once()
+
 
 class TestPaymentMethodFailures:
     viewname = "v1:customers-payment-methods"
@@ -163,7 +214,9 @@ class TestPaymentMethodFailures:
     def test_creating_a_setup_intent(
         self, mock_create_setup_intent: MagicMock, user_client: Client
     ) -> None:
-        mock_create_setup_intent.return_value = {"id": "seti_1", "client_secret": "cs_1"}
+        mock_create_setup_intent.return_value = stripe_object(
+            {"id": "seti_1", "client_secret": "cs_1"}
+        )
         customer = CustomerFactory(entity=user_client.user.profile, remote_customer_id="cus_123")
         response = user_client.post(
             reverse(self.viewname, kwargs={"entity_id": customer.entity_id})
@@ -232,7 +285,7 @@ class TestPaymentMethodUpdateAuthorization:
         # A return_value is required, not decoration: the branch now answers with what
         # Stripe returned, and rendering a bare MagicMock walks it until the process is
         # OOM-killed.
-        mock_update_payment_method.return_value = {"id": "pm_mine"}
+        mock_update_payment_method.return_value = stripe_object({"id": "pm_mine"})
         customer = CustomerFactory(entity=user_client.user.profile, remote_customer_id="cus_123")
         response = user_client.patch(
             reverse(
@@ -284,7 +337,7 @@ class TestPaymentMethodBillingUpdate:
         mocked the service and asserted only the status, which hid both halves.
         """
         mock_list_payment_methods.return_value = stripe_list([{"id": "pm_123"}])
-        mock_update_payment_method.return_value = {"id": "pm_123"}
+        mock_update_payment_method.return_value = stripe_object({"id": "pm_123"})
         customer = CustomerFactory(entity=user_client.user.profile, remote_customer_id="cus_123")
 
         response = user_client.put(
