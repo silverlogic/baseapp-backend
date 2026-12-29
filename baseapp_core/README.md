@@ -62,6 +62,12 @@ To make use of the HashIds feature, models, DRF endpoints, or Graphene operation
 
 For more details, see [Baseapp Core - HashIds](./hashids/README.md).
 
+## Deep links (Branch.io)
+
+Superseded by universal links: don't build new links on Branch.io. The code and settings stay in place, with the per-platform flags off by default in the test project; removing them is a separate story.
+
+`baseapp_core.deep_links.get_deep_link` creates a Branch.io link for the account emails (`baseapp_auth`) and profile invitations (`baseapp_profiles`). It reads `BRANCHIO_KEY`, and each email passes its pair of flags, `IOS_<NAME>_DEEP_LINK` and `ANDROID_<NAME>_DEEP_LINK`, where `<NAME>` is `CONFIRM_EMAIL`, `FORGOT_PASSWORD`, `CHANGE_EMAIL` or `ACCEPT_INVITATION`. With a flag off, that platform opens the web URL. A Branch.io request is made even with both flags off; if it fails, the email carries the web URL.
+
 ## N+1 detection (`baseapp_core.n_plus_one`)
 
 An opt-in, dev-only app built on [django-zeal](https://github.com/taobojlen/django-zeal). It logs each lazy load that repeats per row, with the model, the field and the line that did it:

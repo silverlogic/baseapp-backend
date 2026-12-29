@@ -189,16 +189,16 @@ def test_new_message_notification_links_to_default_room_url(settings) -> None:
 
     urls = _sent_notification_urls(room, message)
 
-    assert urls and set(urls) == {f"{settings.FRONT_URL}/chat?roomId={room.relay_id}"}
+    assert urls and set(urls) == {f"{settings.FRONT_URL}/messages/{room.relay_id}"}
 
 
 def test_new_message_notification_uses_room_url_template(settings) -> None:
-    settings.BASEAPP_CHATS_ROOM_URL_TEMPLATE = "{front_url}/messages/{room_id}"
+    settings.BASEAPP_CHATS_ROOM_URL_TEMPLATE = "{front_url}/custom/{room_id}"
     room = ChatRoomFactory()
     ChatRoomParticipantFactory(room=room, profile=ProfileFactory())
     message = MessageFactory(room=room, profile=ProfileFactory())
 
-    expected = f"{settings.FRONT_URL}/messages/{room.relay_id}"
+    expected = f"{settings.FRONT_URL}/custom/{room.relay_id}"
     assert get_chat_room_url(room) == expected
     urls = _sent_notification_urls(room, message)
     assert urls and set(urls) == {expected}
