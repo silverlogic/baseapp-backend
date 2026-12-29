@@ -13,6 +13,11 @@ class ContentFeedPlugin(BaseAppPlugin):
     def get_settings(self) -> PackageSettings:
         return PackageSettings(
             INSTALLED_APPS=[],
+            AUTHENTICATION_BACKENDS={
+                "baseapp.content_feed": [
+                    "baseapp.content_feed.permissions.ContentFeedPermissionsBackend",
+                ],
+            },
             graphql_queries=[
                 "baseapp.content_feed.graphql.queries.ContentFeedQueries",
             ],
@@ -26,6 +31,9 @@ class ContentFeedPlugin(BaseAppPlugin):
                 },
                 {
                     "baseapp_reactions": "If enabled, ContentPost exposes per-post reactions count and enabled flag via the ReactableMetadataService and ReactionsInterface."
+                },
+                {
+                    "baseapp_reports": 'If enabled, ContentPost implements ReportsInterface and exposes `hasPerm(perm: "report")` so other users can report it.'
                 },
                 {
                     "baseapp_mentions": "If enabled, ContentPostCreate calls update_mentions to track inline @-mentions in post content."
