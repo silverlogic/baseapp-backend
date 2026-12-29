@@ -4,11 +4,14 @@ from urllib.parse import urlparse
 from allauth.account.adapter import DefaultAccountAdapter
 from allauth.core import context
 from django.conf import settings
+from django.contrib.auth.base_user import AbstractBaseUser
 from django.http import HttpRequest
 from django.http.request import validate_host
 from django.urls import resolve, reverse
 from django.urls.exceptions import NoReverseMatch, Resolver404
 from django.utils.http import url_has_allowed_host_and_scheme
+
+from baseapp_auth.password_validators import apply_password_validators
 
 
 class AccountAdapter(DefaultAccountAdapter):
@@ -51,6 +54,28 @@ class AccountAdapter(DefaultAccountAdapter):
                 return True
 
         return getattr(settings, "ALLAUTH_ADMIN_SIGNUP_ENABLED", False)
+
+    def clean_password(self, password: str, user: AbstractBaseUser | None = None) -> str:
+        """
+        Validate a new password against baseapp's DB-managed rules, then allauth's defaults.
+
+        Runs ``apply_password_validators`` (the active ``PasswordValidation`` rows) first, so
+        every allauth flow that cleans a password (headless signup, password change, reset)
+        enforces the same rules as the legacy endpoints. A ``ValidationError`` raised here
+        flows into allauth's regular form error path.
+
+        Args:
+            password: The candidate password.
+            user: The user the password is for, when known.
+
+        Returns:
+            str: The cleaned password.
+
+        Raises:
+            ValidationError: If a DB rule or one of allauth's validators rejects the password.
+        """
+        apply_password_validators(password, user)
+        return super().clean_password(password, user)
 
     def is_safe_url(self, url: str | None) -> bool:
         """
