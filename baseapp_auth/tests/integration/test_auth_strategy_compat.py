@@ -7,6 +7,7 @@ class before the class that understands them gets a chance.
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 
 import baseapp_auth.tests.helpers as h
 
@@ -19,6 +20,12 @@ pytestmark = pytest.mark.django_db
 EMAIL = "strategy@example.com"
 PASSWORD = "testpassword123"  # NOSONAR
 ME_URL = "/v1/users/me"
+
+
+@pytest.fixture(autouse=True)
+def _reset_login_rate_limits() -> None:
+    """allauth rate-limits logins per IP in the cache, which outlives each test: start clean."""
+    cache.clear()
 
 
 @pytest.fixture

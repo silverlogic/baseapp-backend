@@ -3,9 +3,11 @@
 import logging
 
 import pytest
+from django.contrib.auth import get_user_model
 
 import baseapp_auth.tests.helpers as h
 
+User = get_user_model()
 UserFactory = h.get_user_factory()
 
 pytestmark = pytest.mark.django_db
@@ -16,7 +18,7 @@ LOGGER = "baseapp_auth.rest_framework.deprecation"
 
 
 @pytest.fixture
-def user():
+def user() -> "User":
     return UserFactory(email=EMAIL, password=PASSWORD)  # NOSONAR
 
 
