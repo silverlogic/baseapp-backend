@@ -1,7 +1,11 @@
 import pytest
+from django.contrib.auth import get_user_model
+from django.http import HttpResponse
+from django.test import Client
 
 import baseapp_auth.tests.helpers as h
 
+User = get_user_model()
 UserFactory = h.get_user_factory()
 
 pytestmark = pytest.mark.django_db
@@ -57,18 +61,20 @@ OFF_SITE_NEXT = ["https://evil.com/x", "//evil.com/x", "https://evil.com"]
 
 
 @pytest.fixture
-def staff_user():
+def staff_user() -> "User":
     return UserFactory(
         email="staff@example.com", password=PASSWORD, is_staff=True, is_superuser=True
     )
 
 
 @pytest.fixture
-def non_staff_user():
+def non_staff_user() -> "User":
     return UserFactory(email="member@example.com", password=PASSWORD, is_staff=False)
 
 
-def _allauth_login(client, user, next_url: str, entry: str = "/accounts/login/"):
+def _allauth_login(
+    client: Client, user: "User", next_url: str, entry: str = "/accounts/login/"
+) -> HttpResponse:
     """POST the allauth login form, entering through `entry` (allauth or the admin URL)."""
     login_url = f"{entry}?next={next_url}"
     if entry.startswith("/admin/"):

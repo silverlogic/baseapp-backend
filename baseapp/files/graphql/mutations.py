@@ -66,7 +66,7 @@ class FileAttachToTarget(RelayMutation):
     @classmethod
     @user_passes_test(lambda user: user.is_authenticated or anonymous_uploads_allowed())
     @transaction.atomic
-    def mutate_and_get_payload(cls, root, info, **input):
+    def mutate_and_get_payload(cls, root, info, **input) -> "FileAttachToTarget":
         file_relay_ids = input.get("file_relay_ids", [])
         target_object_id = input.get("target_object_id")
         bind_upload_tokens(info.context.user, input.get("upload_tokens"))
@@ -184,7 +184,7 @@ class FileDelete(RelayMutation):
 
     @classmethod
     @login_required
-    def mutate_and_get_payload(cls, root, info, **input):
+    def mutate_and_get_payload(cls, root, info, **input) -> "FileDelete":
         relay_id = input.get("id")
 
         error_exception = GraphQLError(

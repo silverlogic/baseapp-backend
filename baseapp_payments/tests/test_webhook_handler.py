@@ -3,6 +3,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+import stripe
 import swapper
 from django.http import HttpRequest
 from django.test import RequestFactory
@@ -15,6 +16,7 @@ from baseapp_payments.tests.factories import (
     SubscriptionFactory,
     UserFactory,
 )
+from baseapp_payments.tests.helpers import stripe_object
 from baseapp_payments.utils import StripeWebhookHandler
 
 pytestmark = pytest.mark.django_db
@@ -23,8 +25,9 @@ Customer = swapper.load_model("baseapp_payments", "Customer")
 Subscription = swapper.load_model("baseapp_payments", "Subscription")
 
 
-def _event(event_type: str, obj: dict[str, Any]) -> dict[str, Any]:
-    return {"type": event_type, "data": {"object": obj}}
+def _event(event_type: str, obj: dict[str, Any]) -> "stripe.StripeObject":
+    """What `construct_event` hands back: a Stripe object, not a dict."""
+    return stripe_object({"type": event_type, "data": {"object": obj}})
 
 
 def _post(body: bytes = b"{}", **headers: str) -> HttpRequest:
@@ -152,6 +155,39 @@ class TestCustomerEvents:
         assert response.status_code == 200
         assert not Customer.objects.filter(remote_customer_id="cus_gone").exists()
         assert Customer.objects.filter(pk=survivor.pk).exists()
+
+    @patch("baseapp_payments.utils.stripe.Webhook.construct_event")
+    def test_customer_deleted_keeps_a_customer_with_purchases(
+        self, mock_construct: MagicMock
+    ) -> None:
+        """Purchases PROTECT their customer: the row stays and Stripe gets a 200, not a 500
+        that it would redeliver forever."""
+        Purchase = swapper.load_model("baseapp_payments", "Purchase")
+        customer = CustomerFactory(remote_customer_id="cus_paid")
+        Purchase.objects.create(customer=customer, currency="usd", subtotal=100, total=100)
+        mock_construct.return_value = _event("customer.deleted", {"id": "cus_paid"})
+
+        response = StripeWebhookHandler().webhook_handler(
+            _post(**{"HTTP_STRIPE_SIGNATURE": "sig"}), "whsec_123"
+        )
+
+        assert response.status_code == 200
+        assert Customer.objects.filter(pk=customer.pk).exists()
+
+
+class TestWebhookStripeConfiguration:
+    @patch("baseapp_payments.utils.stripe.Webhook.construct_event")
+    def test_handled_event_sets_the_api_key_first(
+        self, mock_construct: MagicMock, settings: Any
+    ) -> None:
+        """A fresh worker whose first Stripe work is a webhook still has a key."""
+        settings.STRIPE_SECRET_KEY = "sk_test_webhook"
+        mock_construct.return_value = _event("customer.subscription.deleted", {"id": "sub_x"})
+        with patch.object(stripe, "api_key", None):
+            StripeWebhookHandler().webhook_handler(
+                _post(**{"HTTP_STRIPE_SIGNATURE": "sig"}), "whsec_123"
+            )
+            assert stripe.api_key == "sk_test_webhook"
 
 
 class TestSubscriptionEvents:

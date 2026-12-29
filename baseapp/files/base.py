@@ -1,8 +1,13 @@
+from typing import TYPE_CHECKING
+
 import swapper
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
 
 from .utils import get_or_create_file_target
+
+if TYPE_CHECKING:
+    from .models import AbstractFileTarget
 
 
 class FileableModel(models.Model):
@@ -19,7 +24,7 @@ class FileableModel(models.Model):
             parent__object_id=self.pk,
         )
 
-    def get_file_target(self):
+    def get_file_target(self) -> "AbstractFileTarget | None":
         return get_or_create_file_target(self)
 
     @property

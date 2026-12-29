@@ -53,7 +53,7 @@ class FileTargetCountFunc(pgtrigger.Func):
         )
 
 
-def file_target_insert_trigger():
+def file_target_insert_trigger() -> pgtrigger.Trigger:
     """Trigger to update FileTarget counts when a file is inserted."""
     return pgtrigger.Trigger(
         name="update_file_target_on_insert",
@@ -94,7 +94,7 @@ def file_target_insert_trigger():
     )
 
 
-def file_target_update_trigger():
+def file_target_update_trigger() -> pgtrigger.Trigger:
     """Trigger to update FileTarget counts when a file's parent is updated."""
     return pgtrigger.Trigger(
         name="update_file_target_on_update",
@@ -160,7 +160,7 @@ def file_target_update_trigger():
     )
 
 
-def file_target_delete_trigger():
+def file_target_delete_trigger() -> pgtrigger.Trigger:
     """Trigger to update FileTarget counts when a file is deleted."""
     return pgtrigger.Trigger(
         name="update_file_target_on_delete",
@@ -228,7 +228,7 @@ class AbstractFileTarget(DocumentIdUniqueTargetMixin):
         verbose_name_plural = _("file targets")
         swappable = swapper.swappable_setting("baseapp_files", "FileTarget")
 
-    def __str__(self):
+    def __str__(self) -> str:
         return f"FileTarget for {self.target}"
 
     @classmethod
@@ -416,7 +416,7 @@ class AbstractFile(*file_inheritances, DocumentIdMixin, RelayModel, TimeStampedM
         """
         return "files"
 
-    def save(self, *args, **kwargs):
+    def save(self, *args, **kwargs) -> None:
         """
         Validate that files are enabled for the parent object before saving.
         """

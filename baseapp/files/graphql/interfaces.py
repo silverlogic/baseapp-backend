@@ -1,5 +1,6 @@
 import swapper
 from django.contrib.contenttypes.models import ContentType
+from django.db.models import QuerySet
 from graphene import Boolean, Interface
 from graphene.types.generic import GenericScalar
 from graphene_django.filter import DjangoFilterConnectionField
@@ -26,7 +27,7 @@ class FilesInterface(Interface):
             return service.is_files_enabled(self)
         return True
 
-    def resolve_files(self, info, **kwargs):
+    def resolve_files(self, info, **kwargs) -> QuerySet:
         File = swapper.load_model("baseapp_files", "File")
 
         service = shared_services.get("files_metadata")
@@ -48,5 +49,5 @@ class FilesInterface(Interface):
         ).order_by("-created", "-pk")
 
 
-def get_files_interface():
+def get_files_interface() -> type[FilesInterface]:
     return FilesInterface

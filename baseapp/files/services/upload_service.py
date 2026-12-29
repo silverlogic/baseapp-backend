@@ -1,5 +1,6 @@
 import logging
 from datetime import timedelta
+from typing import TYPE_CHECKING, Any
 
 import swapper
 from django.conf import settings
@@ -14,6 +15,9 @@ from ..content_safety import (
 from ..storage import get_upload_handler
 from ..storage.base import storage_name_in_folder
 
+if TYPE_CHECKING:
+    from ..models import AbstractFile
+
 logger = logging.getLogger(__name__)
 
 File = swapper.load_model("baseapp_files", "File")
@@ -22,7 +26,7 @@ File = swapper.load_model("baseapp_files", "File")
 class UploadService:
     """Business logic for file uploads."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.handler = get_upload_handler()
 
     def initiate_multipart_upload(
@@ -35,7 +39,7 @@ class UploadService:
         part_size: int,
         parent_id=None,
         profile=None,
-    ):
+    ) -> tuple["AbstractFile", dict[str, Any]]:
         """
         Initiate a multipart upload.
 
@@ -106,7 +110,7 @@ class UploadService:
 
         return file_obj, upload_data
 
-    def complete_multipart_upload(self, file_id: int, parts: list):
+    def complete_multipart_upload(self, file_id: int, parts: list) -> "AbstractFile":
         """
         Complete a multipart upload.
 
@@ -160,7 +164,7 @@ class UploadService:
         File.UploadStatus.FAILED,
     )
 
-    def abort_multipart_upload(self, file_id: int):
+    def abort_multipart_upload(self, file_id: int) -> "AbstractFile":
         """
         Abort an upload that has not completed, and clean up its storage parts.
 
@@ -213,7 +217,7 @@ class UploadService:
             f"Stored size {stored_size} does not match declared size {file_obj.file_size}"
         )
 
-    def _validate_file_params(self, file_size, num_parts, part_size):
+    def _validate_file_params(self, file_size, num_parts, part_size) -> None:
         """Validate file upload parameters."""
         max_file_size = getattr(settings, "MAX_FILE_UPLOAD_SIZE", 5 * 1024 * 1024 * 1024)  # 5GB
 
@@ -234,7 +238,7 @@ class UploadService:
         if file_size < min_size or file_size > max_size:
             raise ValueError("Part size and count don't match file size")
 
-    def _validate_parts(self, file_obj, parts):
+    def _validate_parts(self, file_obj, parts) -> None:
         """Validate uploaded parts."""
         if len(parts) != file_obj.total_parts:
             raise ValueError(f"Expected {file_obj.total_parts} parts, received {len(parts)}")

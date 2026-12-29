@@ -1,4 +1,9 @@
+from typing import TYPE_CHECKING
+
 from baseapp_core.plugins.base import BaseAppPlugin, PackageSettings
+
+if TYPE_CHECKING:
+    from django.urls import URLResolver
 
 
 class FilesPlugin(BaseAppPlugin):
@@ -76,7 +81,7 @@ class FilesPlugin(BaseAppPlugin):
             ],
         )
 
-    def v1_urlpatterns(self, include, path, re_path):
+    def v1_urlpatterns(self, include, path, re_path) -> list["URLResolver"]:
         from baseapp.files.rest_framework.routers import files_router
 
         return [
